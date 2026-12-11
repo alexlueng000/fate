@@ -1,3 +1,4 @@
+from app.i18n import message as localized_message
 # app/routers/message_rating.py
 from typing import Optional, List
 from fastapi import APIRouter, Depends, HTTPException, status, Query
@@ -36,7 +37,7 @@ def submit_rating(
     # 验证消息存在
     message = db.get(Message, message_id)
     if not message:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="消息不存在")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=localized_message("api_323a9f3dfd9436"))
 
     user_id = current_user.id if current_user else None
 
@@ -48,7 +49,7 @@ def submit_rating(
         if len(custom_text) < 15:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="自定义理由至少需要15个字"
+                detail=localized_message("api_eb029bb584faac")
             )
         # 截断到500字符并保存
         final_reason = custom_text[:500]
@@ -111,7 +112,7 @@ def get_rating(
     # 验证消息存在
     message = db.get(Message, message_id)
     if not message:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="消息不存在")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=localized_message("api_323a9f3dfd9436"))
 
     user_id = current_user.id if current_user else None
 

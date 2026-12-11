@@ -1,5 +1,6 @@
 # app/routers/invitation_codes.py
 from __future__ import annotations
+from app.i18n import message as localized_message
 
 from datetime import datetime
 from typing import Optional, List
@@ -118,7 +119,7 @@ def create_code(
     if payload.code:
         existing = get_by_code(db, payload.code)
         if existing:
-            raise HTTPException(status_code=409, detail="该邀请码已存在")
+            raise HTTPException(status_code=409, detail=localized_message("api_e75fb23c8c5f25"))
 
     inv_code = create_invitation_code(
         db,
@@ -162,7 +163,7 @@ def get_code(
     """获取邀请码详情"""
     inv_code = get_by_id(db, code_id)
     if not inv_code:
-        raise HTTPException(status_code=404, detail="邀请码不存在")
+        raise HTTPException(status_code=404, detail=localized_message("api_75b5a33009cbed"))
     return InvitationCodeOut.model_validate(inv_code)
 
 
@@ -177,7 +178,7 @@ def get_usages(
     """获取邀请码使用记录"""
     inv_code = get_by_id(db, code_id)
     if not inv_code:
-        raise HTTPException(status_code=404, detail="邀请码不存在")
+        raise HTTPException(status_code=404, detail=localized_message("api_75b5a33009cbed"))
 
     usages = get_code_usages(db, code_id, limit=limit, offset=offset)
     return [UsageRecordOut.model_validate(u) for u in usages]
@@ -192,8 +193,8 @@ def disable_invitation_code(
     """禁用邀请码"""
     inv_code = disable_code(db, code_id)
     if not inv_code:
-        raise HTTPException(status_code=404, detail="邀请码不存在")
-    return {"ok": True, "message": "邀请码已禁用"}
+        raise HTTPException(status_code=404, detail=localized_message("api_75b5a33009cbed"))
+    return {"ok": True, "message": localized_message("api_e19702c7025973")}
 
 
 @router.patch("/{code_id}/enable")
@@ -205,8 +206,8 @@ def enable_invitation_code(
     """启用邀请码"""
     inv_code = enable_code(db, code_id)
     if not inv_code:
-        raise HTTPException(status_code=404, detail="邀请码不存在")
-    return {"ok": True, "message": "邀请码已启用"}
+        raise HTTPException(status_code=404, detail=localized_message("api_75b5a33009cbed"))
+    return {"ok": True, "message": localized_message("api_5ad65e47aaf688")}
 
 
 @router.delete("/{code_id}")
@@ -218,5 +219,5 @@ def delete_invitation_code(
     """删除邀请码（软删除）"""
     inv_code = delete_code(db, code_id)
     if not inv_code:
-        raise HTTPException(status_code=404, detail="邀请码不存在")
-    return {"ok": True, "message": "邀请码已删除"}
+        raise HTTPException(status_code=404, detail=localized_message("api_75b5a33009cbed"))
+    return {"ok": True, "message": localized_message("api_c714402bd321b1")}

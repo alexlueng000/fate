@@ -11,6 +11,7 @@ from typing import Optional
 import aiosmtplib
 
 from app.config import settings
+from app.i18n import message
 
 logger = logging.getLogger(__name__)
 
@@ -91,11 +92,11 @@ class EmailService:
             code: 6位验证码
             expires_minutes: 有效期（分钟）
         """
-        subject = "【易凡文化】密码重置验证码"
+        subject = message("email.reset.subject")
 
         body_html = f"""
         <!DOCTYPE html>
-        <html>
+        <html lang="zh-Hant">
         <head>
             <meta charset="utf-8">
             <style>
@@ -126,17 +127,17 @@ class EmailService:
                 <div class="header">
                     <div class="logo">易凡文化</div>
                 </div>
-                <p>您好，</p>
-                <p>您正在重置密码，请使用以下验证码：</p>
+                <p>{message("email.reset.greeting")}</p>
+                <p>{message("email.reset.instruction")}</p>
                 <div class="code-box">
                     <div class="code">{code}</div>
                 </div>
                 <p class="notice">
-                    验证码有效期为 <strong>{expires_minutes} 分钟</strong>，请尽快使用。<br>
-                    如果这不是您本人的操作，请忽略此邮件。
+                    {message("email.reset.expiry", minutes=expires_minutes)}<br>
+                    {message("email.reset.ignore")}
                 </p>
                 <div class="footer">
-                    <p>此邮件由系统自动发送，请勿回复。</p>
+                    <p>{message("email.reset.footer")}</p>
                     <p>&copy; 易凡文化</p>
                 </div>
             </div>
@@ -145,18 +146,18 @@ class EmailService:
         """
 
         body_text = f"""
-【易凡文化】密码重置验证码
+{subject}
 
-您好，
+{message("email.reset.greeting")}
 
-您正在重置密码，请使用以下验证码：
+{message("email.reset.instruction")}
 
 {code}
 
-验证码有效期为 {expires_minutes} 分钟，请尽快使用。
-如果这不是您本人的操作，请忽略此邮件。
+{message("email.reset.expiry", minutes=expires_minutes)}
+{message("email.reset.ignore")}
 
-此邮件由系统自动发送，请勿回复。
+{message("email.reset.footer")}
         """
 
         return await self.send_email(to, subject, body_html, body_text)

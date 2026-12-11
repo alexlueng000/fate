@@ -1,5 +1,6 @@
 # app/routers/users.py
 from __future__ import annotations
+from app.i18n import message as localized_message
 
 from fastapi import APIRouter, Depends, HTTPException, status, Request
 from sqlalchemy.orm import Session
@@ -99,7 +100,7 @@ def web_register(
     # 2) 查重
     existing = get_by_email(db, payload.email)
     if existing:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="该邮箱已注册")
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=localized_message("api_a5ac88ed33bf04"))
 
     # 3) 生成密码哈希（由 app.security.hash_password 实现）
     pwd_hash = hash_password(payload.password)
@@ -141,14 +142,14 @@ def web_login(payload: WebLoginRequest, db: Session = Depends(get_db_tx)) -> Aut
     user = get_by_email(db, payload.email)
     if not user or not user.password_hash:
         # 统一返回 401，避免暴露“邮箱是否存在”的信息
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="邮箱或密码错误")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=localized_message("api_a70bd74149c2a7"))
 
     # 账户状态检查（若你启用了 status 字段）
     if getattr(user, "status", 1) != 1:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="账户不可用")
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=localized_message("api_5f4e2b7584d80b"))
 
     if not verify_password(payload.password, user.password_hash):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="邮箱或密码错误")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=localized_message("api_a70bd74149c2a7"))
 
     # 登录痕迹
     touch_last_login(db, user)
@@ -183,7 +184,7 @@ async def mp_login(payload: MpLoginRequest, db: Session = Depends(get_db_tx)) ->
             if not settings.wx_appid or not settings.wx_secret:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="WX_APPID 或 WX_SECRET 未配置，请检查 .env 文件",
+                    detail=localized_message("api_5996c9f8d76a12"),
                 )
             data = await jscode2session(settings.wx_appid, settings.wx_secret, payload.js_code)
 
@@ -191,17 +192,17 @@ async def mp_login(payload: MpLoginRequest, db: Session = Depends(get_db_tx)) ->
             if "errcode" in data:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"微信 API 错误: {data.get('errmsg')} (errcode: {data.get('errcode')})",
+                    detail=localized_message("api_37d5989565489e", value0=f"{data.get('errmsg')}", value1=f"{data.get('errcode')}"),
                 )
 
             openid = data.get("openid")
             if not openid:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="微信 API 未返回 openid",
+                    detail=localized_message("api_d36bbf7a2be0ac"),
                 )
     else:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="需提供 openid 或 js_code")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=localized_message("api_5043ce2f2bcf0f"))
 
     # 2) 幂等获取/创建用户（source=miniapp）
     user = get_or_create_by_openid(
@@ -288,7 +289,7 @@ def validate_invitation_code(
     is_valid, error_msg, _ = validate_code(db, payload.code)
     return ValidateInvitationCodeResponse(
         valid=is_valid,
-        message=error_msg if not is_valid else "邀请码有效"
+        message=error_msg if not is_valid else localized_message("api_ab6814b20dbba4")
     )
 
 
@@ -336,7 +337,7 @@ async def send_phone_verification_code(
         if not payload.captcha_ticket or not payload.captcha_randstr:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="请完成图形验证"
+                detail=localized_message("api_7c725ae1660e8d")
             )
 
         captcha_ok, captcha_msg = await captcha_service.verify_captcha(
@@ -354,7 +355,7 @@ async def send_phone_verification_code(
     if not validate_china_phone(phone):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="手机号格式错误，请输入11位有效手机号"
+            detail=localized_message("api_2bf6dce4deae18")
         )
 
     # Get Redis client
@@ -362,7 +363,7 @@ async def send_phone_verification_code(
     if not redis:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="验证码服务暂时不可用，请稍后重试"
+            detail=localized_message("api_270f7d8dbb3572")
         )
 
     # Check rate limits
@@ -434,7 +435,7 @@ def login_with_phone(
     if not validate_china_phone(phone):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="手机号格式错误"
+            detail=localized_message("api_4d82be0bf99ce3")
         )
 
     # Get Redis client
@@ -442,7 +443,7 @@ def login_with_phone(
     if not redis:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="验证码服务暂时不可用"
+            detail=localized_message("api_3a4b0b3048a17a")
         )
 
     # Verify code
@@ -546,7 +547,7 @@ async def send_reset_code(
         # 不暴露邮箱是否存在的信息
         return SendResetCodeResponse(
             success=True,
-            message="如果该邮箱已注册，验证码将发送到您的邮箱",
+            message=localized_message("api_feeb7e02306f76"),
             expires_in=CODE_EXPIRE_MINUTES * 60
         )
 
@@ -560,7 +561,7 @@ async def send_reset_code(
 
     return SendResetCodeResponse(
         success=True,
-        message="验证码已发送到您的邮箱，请查收",
+        message=localized_message("api_719ca0a17cb42b"),
         expires_in=CODE_EXPIRE_MINUTES * 60
     )
 
@@ -623,7 +624,7 @@ def update_default_birth_data(
     # 在当前会话中重新查询用户（因为 current_user 来自不同的会话）
     user = db.query(User).get(current_user.id)
     if not user:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="用户不存在")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=localized_message("api_a82de572ccd7eb"))
     user.default_birth_data = json.dumps(payload.model_dump(), ensure_ascii=False)
     db.commit()
     return DefaultBirthDataResponse(success=True, data=payload.model_dump())
@@ -640,7 +641,7 @@ def clear_default_birth_data(
     # 在当前会话中重新查询用户（因为 current_user 来自不同的会话）
     user = db.query(User).get(current_user.id)
     if not user:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="用户不存在")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=localized_message("api_a82de572ccd7eb"))
     user.default_birth_data = None
     db.commit()
     return DefaultBirthDataResponse(success=True)

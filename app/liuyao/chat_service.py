@@ -10,6 +10,7 @@
 - rag.retrieve_kb (kb_type="liuyao")
 """
 from __future__ import annotations
+from app.i18n import message as localized_message
 
 import json
 import time
@@ -95,7 +96,7 @@ def _stream_completed_reply(messages, cid, db_conv_id, user_id, question, t0, ca
         except Exception as error:
             logger.error("liuyao_reply_failed", cid=cid, error=str(error))
             quota_error = isinstance(error, HTTPException) and error.status_code == 429
-            yield sse_pack({"error": error.detail if quota_error else "本次解读未能确认完成或保存，请刷新记录后再试。",
+            yield sse_pack({"error": error.detail if quota_error else localized_message("api_64ac6d17cf4f3e"),
                             "status": 429 if quota_error else 500})
     return sse_response(gen)
 

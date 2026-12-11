@@ -1,6 +1,7 @@
 # app/routers/sensitive_words.py
 """敏感词管理 API"""
 from __future__ import annotations
+from app.i18n import message as localized_message
 
 from datetime import datetime
 from typing import Optional, List
@@ -109,7 +110,7 @@ def create_word(
     # 检查是否已存在
     existing = svc.get_by_word(db, payload.word)
     if existing:
-        raise HTTPException(status_code=409, detail="该敏感词已存在")
+        raise HTTPException(status_code=409, detail=localized_message("api_7e98a2df98fea1"))
 
     word = svc.create_word(
         db,
@@ -158,7 +159,7 @@ def get_word(
     """获取敏感词详情"""
     word = svc.get_by_id(db, word_id)
     if not word:
-        raise HTTPException(status_code=404, detail="敏感词不存在")
+        raise HTTPException(status_code=404, detail=localized_message("api_6ae5b18624b8b2"))
     return SensitiveWordOut.model_validate(word)
 
 
@@ -174,7 +175,7 @@ def update_word(
     if payload.word:
         existing = svc.get_by_word(db, payload.word)
         if existing and existing.id != word_id:
-            raise HTTPException(status_code=409, detail="该敏感词已存在")
+            raise HTTPException(status_code=409, detail=localized_message("api_7e98a2df98fea1"))
 
     word = svc.update_word(
         db,
@@ -187,7 +188,7 @@ def update_word(
         note=payload.note,
     )
     if not word:
-        raise HTTPException(status_code=404, detail="敏感词不存在")
+        raise HTTPException(status_code=404, detail=localized_message("api_6ae5b18624b8b2"))
     # 清除缓存
     clear_cache()
     return SensitiveWordOut.model_validate(word)
@@ -202,10 +203,10 @@ def enable_word(
     """启用敏感词"""
     word = svc.enable_word(db, word_id)
     if not word:
-        raise HTTPException(status_code=404, detail="敏感词不存在")
+        raise HTTPException(status_code=404, detail=localized_message("api_6ae5b18624b8b2"))
     # 清除缓存
     clear_cache()
-    return {"ok": True, "message": "敏感词已启用"}
+    return {"ok": True, "message": localized_message("api_c85f79efb7a112")}
 
 
 @router.patch("/{word_id}/disable")
@@ -217,10 +218,10 @@ def disable_word(
     """禁用敏感词"""
     word = svc.disable_word(db, word_id)
     if not word:
-        raise HTTPException(status_code=404, detail="敏感词不存在")
+        raise HTTPException(status_code=404, detail=localized_message("api_6ae5b18624b8b2"))
     # 清除缓存
     clear_cache()
-    return {"ok": True, "message": "敏感词已禁用"}
+    return {"ok": True, "message": localized_message("api_605c5294fa6cd8")}
 
 
 @router.delete("/{word_id}")
@@ -232,10 +233,10 @@ def delete_word(
     """删除敏感词"""
     ok = svc.delete_word(db, word_id)
     if not ok:
-        raise HTTPException(status_code=404, detail="敏感词不存在")
+        raise HTTPException(status_code=404, detail=localized_message("api_6ae5b18624b8b2"))
     # 清除缓存
     clear_cache()
-    return {"ok": True, "message": "敏感词已删除"}
+    return {"ok": True, "message": localized_message("api_7d12577e4e18d5")}
 
 
 @router.post("/clear-cache")
@@ -244,4 +245,4 @@ def clear_word_cache(
 ):
     """清除敏感词缓存"""
     clear_cache()
-    return {"ok": True, "message": "缓存已清除"}
+    return {"ok": True, "message": localized_message("api_7eb9475bcc6b11")}

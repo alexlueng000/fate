@@ -10,6 +10,7 @@
 - 用户配额管理
 - 用户使用排行榜
 """
+from app.i18n import message as localized_message
 from datetime import datetime, timedelta
 from typing import Optional, List
 
@@ -339,7 +340,7 @@ async def get_user_stats(
     # 查询用户
     user = db.query(User).get(user_id)
     if not user:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="用户不存在")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=localized_message("api_a82de572ccd7eb"))
 
     # 获取配额和使用统计
     stats = QuotaService.get_user_stats(db, user_id)
@@ -381,7 +382,7 @@ async def set_user_quota(
     # 检查用户是否存在
     user = db.query(User).get(user_id)
     if not user:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="用户不存在")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=localized_message("api_a82de572ccd7eb"))
 
     # 设置配额
     quota = QuotaService.set_user_quota(

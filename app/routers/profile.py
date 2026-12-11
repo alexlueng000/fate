@@ -2,6 +2,7 @@
 """
 用户档案 API 路由
 """
+from app.i18n import message as localized_message
 from typing import Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
@@ -165,7 +166,7 @@ def create_profile(
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"创建档案失败: {str(e)}"
+            detail=localized_message("api_56580aeae653d9", value0=f'{str(e)}')
         )
 
 
@@ -215,7 +216,7 @@ def update_profile(
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"更新档案失败: {str(e)}"
+            detail=localized_message("api_5fb867e3e4cbc0", value0=f'{str(e)}')
         )
 
 
@@ -230,7 +231,7 @@ def save_profile_report(
     if not profile:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="用户没有档案"
+            detail=localized_message("api_ffa6a0331ced4f")
         )
     profile.ai_report = data.ai_report
     db.commit()
@@ -254,7 +255,7 @@ def delete_profile(
     if not success:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="用户没有档案"
+            detail=localized_message("api_ffa6a0331ced4f")
         )
     return None
 
@@ -270,5 +271,5 @@ def get_report(
     """
     profile = ProfileService.get_user_profile(db, current_user.id)
     if not profile:
-        raise HTTPException(status_code=404, detail="用户没有档案")
+        raise HTTPException(status_code=404, detail=localized_message("api_ffa6a0331ced4f"))
     return {"report": profile.ai_report or None}

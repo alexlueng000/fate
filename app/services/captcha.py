@@ -3,6 +3,7 @@
 Captcha verification service for Tencent Cloud Captcha.
 Supports development mode where captcha is skipped.
 """
+from app.i18n import message as localized_message
 import logging
 from typing import Tuple, Optional
 
@@ -61,10 +62,10 @@ class TencentCaptchaService:
         # Development mode: skip verification
         if not self.enabled:
             logger.info("[DEV MODE] Captcha verification skipped")
-            return True, "验证通过（开发模式）"
+            return True, localized_message("api_6caf93c4011a8a")
 
         if not ticket or not randstr:
-            return False, "验证码参数缺失"
+            return False, localized_message("api_ab69892451f738")
 
         try:
             from tencentcloud.common import credential
@@ -90,30 +91,30 @@ class TencentCaptchaService:
                 evil_level = getattr(resp, "EvilLevel", 0) or 0
                 if evil_level > 80:
                     logger.warning(f"High evil_level detected: {evil_level}")
-                    return False, "验证失败，请重试"
+                    return False, localized_message("api_858d46bf11f30b")
 
                 logger.info(f"Captcha verified successfully (evil_level: {evil_level})")
-                return True, "验证通过"
+                return True, localized_message("api_0eb40e8903ea91")
 
             logger.warning(
                 "Captcha verification failed: code=%s message=%s",
                 captcha_code,
                 captcha_msg,
             )
-            return False, f"验证失败：{captcha_msg}"
+            return False, localized_message("api_931eb9e0c14811", value0=f'{captcha_msg}')
 
         except TencentCloudSDKException as e:
             logger.error(f"Tencent Cloud Captcha SDK error: {e}")
-            return False, f"验证失败：{e.message or str(e)}"
+            return False, localized_message("api_931eb9e0c14811", value0=f'{e.message or str(e)}')
         except ImportError:
             logger.error("tencentcloud-sdk-python not installed")
-            return False, "验证服务未配置"
+            return False, localized_message("api_66175c0bd326bd")
         except ValueError:
             logger.error("Invalid Tencent Captcha App ID: %s", self.app_id)
-            return False, "验证码配置错误"
+            return False, localized_message("api_e18ad44be1a07f")
         except Exception as e:
             logger.error(f"Unexpected error during captcha verification: {e}")
-            return False, "验证失败，请重试"
+            return False, localized_message("api_858d46bf11f30b")
 
 
 def create_captcha_service(config) -> TencentCaptchaService:

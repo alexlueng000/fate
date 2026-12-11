@@ -8,6 +8,7 @@ This module handles the core chat functionality including:
 - Regenerating AI responses
 - Managing conversation state
 """
+from app.i18n import message as localized_message
 import json
 import os
 import time
@@ -225,7 +226,7 @@ def start_chat(
                     logger.info("db_conversation_created", db_conv_id=db_conv_id, cid=cid, profile_id=profile_id)
                 except Exception as e:
                     logger.error("db_conversation_create_failed", error=str(e), user_id=user_id)
-                    raise HTTPException(status_code=503, detail="暂时无法创建解读记录，请稍后重试。") from e
+                    raise HTTPException(status_code=503, detail=localized_message("api_afcc17bbd14628")) from e
             else:
                 cid = f"bazi_conv_{uuid.uuid4().hex[:8]}"
                 logger.info("anonymous_conversation", cid=cid)
@@ -294,7 +295,7 @@ def start_chat(
 
             except Exception as e:
                 logger.error("start_chat_stream_error", error=str(e))
-                yield sse_pack(json.dumps({"error": "本次解读未完成，请重新提问。"}, ensure_ascii=False))
+                yield sse_pack(json.dumps({"error": localized_message("api_8c37c34d4abe65")}, ensure_ascii=False))
                 return
 
             # 必须在 [DONE] 之前持久化。客户端收到 [DONE] 后会主动结束读取，
@@ -331,7 +332,7 @@ def start_chat(
             except Exception as e:
                 logger.error("chat_start_finalize_failed", error=str(e), conversation_id=cid)
                 quota_error = isinstance(e, HTTPException) and e.status_code == 429
-                yield sse_pack(json.dumps({"error": e.detail if quota_error else "解读未能确认保存，请刷新记录后再试。", "status": 429 if quota_error else 500}, ensure_ascii=False))
+                yield sse_pack(json.dumps({"error": e.detail if quota_error else localized_message("api_3f69f0947e72e9"), "status": 429 if quota_error else 500}, ensure_ascii=False))
                 return
 
             if assistant_msg_id:
@@ -431,7 +432,7 @@ def init_chat(
             )
             cid = f"bazi_conv_{db_conv_id}"
         except Exception as error:
-            raise HTTPException(status_code=503, detail="暂时无法创建解读记录，请稍后重试。") from error
+            raise HTTPException(status_code=503, detail=localized_message("api_afcc17bbd14628")) from error
     else:
         cid = f"bazi_conv_{uuid.uuid4().hex[:8]}"
 
@@ -655,7 +656,7 @@ def send_chat(
                 yield sse_pack(json.dumps({"text": final, "replace": True}, ensure_ascii=False))
             except Exception as e:
                 logger.error("send_chat_stream_error", error=str(e))
-                yield sse_pack(json.dumps({"error": "本次解读未完成，请重新提问。"}, ensure_ascii=False))
+                yield sse_pack(json.dumps({"error": localized_message("api_8c37c34d4abe65")}, ensure_ascii=False))
                 return
 
             # 与 start_chat 一致：先保存，再宣告流结束。
@@ -676,7 +677,7 @@ def send_chat(
             except Exception as e:
                 logger.error("chat_send_finalize_failed", error=str(e), conversation_id=conversation_id)
                 quota_error = isinstance(e, HTTPException) and e.status_code == 429
-                yield sse_pack(json.dumps({"error": e.detail if quota_error else "解读未能确认保存，请刷新记录后再试。", "status": 429 if quota_error else 500}, ensure_ascii=False))
+                yield sse_pack(json.dumps({"error": e.detail if quota_error else localized_message("api_3f69f0947e72e9"), "status": 429 if quota_error else 500}, ensure_ascii=False))
                 return
 
             if assistant_msg_id:

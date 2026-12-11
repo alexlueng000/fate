@@ -3,6 +3,7 @@
 心镜灯（Emotional Mirror）API 路由
 提供情绪记录、例外时刻、价值行动等功能
 """
+from app.i18n import message as localized_message
 from typing import List, Optional
 from datetime import datetime, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -206,7 +207,7 @@ def get_emotion_record(
     ).first()
 
     if not record:
-        raise HTTPException(status_code=404, detail="情绪记录不存在")
+        raise HTTPException(status_code=404, detail=localized_message("api_ed9fb14f67883e"))
 
     # 手动构建响应，解析 JSON 字段
     return EmotionRecordResponse(
@@ -274,14 +275,14 @@ def get_character_profile_endpoint(
     if not profile or not profile.bazi_data:
         raise HTTPException(
             status_code=404,
-            detail="未找到八字档案，请先完成八字测算"
+            detail=localized_message("api_8e492de05f68a0")
         )
 
     # 解析八字数据
     try:
         bazi_data = json.loads(profile.bazi_data) if isinstance(profile.bazi_data, str) else profile.bazi_data
     except:
-        raise HTTPException(status_code=500, detail="八字数据格式错误")
+        raise HTTPException(status_code=500, detail=localized_message("api_c5d44d0c0b54cc"))
 
     # 分析五行
     wuxing_analysis = analyze_bazi_wuxing(bazi_data)
@@ -398,7 +399,7 @@ def update_value_action_status(
         status: 状态值 (0-2)
     """
     if status < 0 or status > 2:
-        raise HTTPException(status_code=400, detail="状态值必须在0-2之间")
+        raise HTTPException(status_code=400, detail=localized_message("api_c13a9c15578850"))
 
     action = db.query(ValueAction).filter(
         ValueAction.id == action_id,
@@ -406,7 +407,7 @@ def update_value_action_status(
     ).first()
 
     if not action:
-        raise HTTPException(status_code=404, detail="价值行动不存在")
+        raise HTTPException(status_code=404, detail=localized_message("api_e3ebf5b2ee15f4"))
 
     action.status = status
     db.flush()

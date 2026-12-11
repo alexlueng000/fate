@@ -1,5 +1,6 @@
 # app/routers/career_progress.py
 from __future__ import annotations
+from app.i18n import message as localized_message
 
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
@@ -87,7 +88,7 @@ def create_career_progress(
 ):
     _validate_task_context(data.task_context)
     if not data.content.strip():
-        raise HTTPException(status_code=422, detail="请填写行动或复盘内容")
+        raise HTTPException(status_code=422, detail=localized_message("api_5a2fcdabe6698b"))
     record = CareerProgress(
         user_id=user_id,
         task_id=data.task_id,

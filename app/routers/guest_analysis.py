@@ -1,4 +1,5 @@
 from __future__ import annotations
+from app.i18n import message as localized_message
 
 import json
 import re
@@ -93,7 +94,7 @@ def _ensure_guest_quota(db: Session, guest_session_id: str) -> None:
     if existing:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="游客每天只能生成一次免费首次分析",
+            detail=localized_message("api_b8e79853154d2a"),
         )
 
 
@@ -161,7 +162,7 @@ def start_guest_analysis(
         analysis.error_message = str(exc)[:1000]
         db.commit()
         db.refresh(analysis)
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="首次分析生成失败，请稍后重试")
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=localized_message("api_87e67e893af0c2"))
 
     db.commit()
     db.refresh(analysis)
@@ -172,7 +173,7 @@ def start_guest_analysis(
 def get_guest_analysis(public_id: str, db: Session = Depends(get_db)):
     analysis = db.query(GuestAnalysis).filter(GuestAnalysis.public_id == public_id).first()
     if not analysis:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="游客分析不存在")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=localized_message("api_9d73199cc552a5"))
 
     if analysis.expires_at and analysis.expires_at < datetime.utcnow() and analysis.status != "expired":
         analysis.status = "expired"
@@ -190,9 +191,9 @@ async def bind_guest_analysis(
 ):
     analysis = db.query(GuestAnalysis).filter(GuestAnalysis.public_id == public_id).first()
     if not analysis:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="游客分析不存在")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=localized_message("api_9d73199cc552a5"))
     if analysis.status == "expired":
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="游客分析已过期")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=localized_message("api_6e022b9eb578d6"))
 
     analysis.user_id = current_user.id
     analysis.bound_at = datetime.utcnow()

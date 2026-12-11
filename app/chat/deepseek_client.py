@@ -13,6 +13,7 @@ import requests
 from dotenv import load_dotenv
 
 from app.config import settings
+from app.i18n.prompts import localize_prose_messages
 
 load_dotenv()
 
@@ -197,6 +198,7 @@ def call_deepseek(
     use_model = model or DEEPSEEK_MODEL
     caller = _get_caller()
 
+    messages = localize_prose_messages(messages, caller)
     prompt_log_path = _write_prompt_log(messages, use_model, caller)
 
     payload = {
@@ -311,6 +313,7 @@ def call_deepseek_stream(
     use_model = model or DEEPSEEK_MODEL
     caller = _get_caller()
 
+    messages = localize_prose_messages(messages, caller)
     prompt_log_path = _write_prompt_log(messages, use_model, caller)
 
     payload = {

@@ -1,3 +1,4 @@
+from app.i18n import message as localized_message
 # app/chat/router.py
 from typing import Any, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
@@ -159,7 +160,7 @@ def chat_send(
     if user_id and not req.request_key:
         allowed, msg, remaining = QuotaService.check_available(db, user_id, "chat")
         if not allowed:
-            raise HTTPException(status_code=429, detail=f"配额已用完：{msg}")
+            raise HTTPException(status_code=429, detail=localized_message("api_dcaaf51c1a7e04", value0=f'{msg}'))
         logger.info("quota_available", user_id=user_id, remaining=remaining, endpoint="chat_send")
     try:
         def dispatch(reservation=None):

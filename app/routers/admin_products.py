@@ -1,4 +1,5 @@
 from __future__ import annotations
+from app.i18n import message as localized_message
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
@@ -36,7 +37,7 @@ def update_product_price(
     """更新后续新订单使用的商品价格；历史订单金额不会被改动。"""
     product = get_by_id(db, product_id, active_only=None)
     if product is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="商品不存在")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=localized_message("api_1ae6d9f15326d5"))
 
     product.price_cents = payload.price_cents
     db.commit()

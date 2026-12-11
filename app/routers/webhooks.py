@@ -1,5 +1,6 @@
 # app/routers/webhooks.py
 from __future__ import annotations
+from app.i18n import message as localized_message
 
 import base64
 import json
@@ -156,7 +157,7 @@ async def wechatpay_callback(request: Request, db: Session = Depends(get_db_tx))
                 processed = True
 
             _log_webhook(db, source="WECHAT", event_type=outer.get("event_type"), payload_text=payload_text, processed=processed)
-            return {"code": "SUCCESS", "message": "成功" if processed else "ignored"}
+            return {"code": "SUCCESS", "message": localized_message("api_053461ce86d265") if processed else "ignored"}
 
         else:
             # 开发模式：允许直接传 {"out_trade_no":"...", "transaction_id":"..."}
@@ -310,7 +311,7 @@ async def wechatpay_refund_callback(
             payload_text=payload_text,
             processed=True,
         )
-        return {"code": "SUCCESS", "message": "成功"}
+        return {"code": "SUCCESS", "message": localized_message("api_053461ce86d265")}
 
     except (HTTPException, WeChatRefundError) as exc:
         status_code = (

@@ -3,6 +3,7 @@
 支持八字 / 六爻两种类型的会话列表、详情与删除。
 """
 from __future__ import annotations
+from app.i18n import message as localized_message
 
 from datetime import datetime, timedelta
 from uuid import uuid4
@@ -370,7 +371,7 @@ def get_conversation(
 ):
     conv = db.get(Conversation, conversation_id)
     if not conv or conv.user_id != user_id:
-        raise HTTPException(status_code=404, detail="会话不存在")
+        raise HTTPException(status_code=404, detail=localized_message("api_2d98325ea8ebe8"))
 
     conv_type: Literal["bazi", "liuyao"] = (
         "liuyao" if conv.liuyao_hexagram_id else "bazi"
@@ -446,7 +447,7 @@ def get_conversation_report(
     detail = get_conversation(conversation_id, db=db, user_id=user_id)
     selected = first_report(detail.messages)
     if not selected:
-        raise HTTPException(status_code=409, detail="这段对话还没有完整报告，可以继续原对话补充信息。")
+        raise HTTPException(status_code=409, detail=localized_message("api_6cad91199cc3b6"))
     message, sections = selected
     from app.chat.consultation import user_facts
     facts = user_facts(detail.task_context)
@@ -471,7 +472,7 @@ def delete_conversation(
 ):
     conv = db.get(Conversation, conversation_id)
     if not conv or conv.user_id != user_id:
-        raise HTTPException(status_code=404, detail="会话不存在")
+        raise HTTPException(status_code=404, detail=localized_message("api_2d98325ea8ebe8"))
     from app.services.consultation_passes import erase_conversation
     erase_conversation(db, conv.id)
     db.delete(conv)
@@ -504,7 +505,7 @@ def _owned_conversation(db, conversation_id, user_id, lock=False):
         query = query.with_for_update()
     conv = db.scalar(query)
     if not conv:
-        raise HTTPException(status_code=404, detail='会话不存在')
+        raise HTTPException(status_code=404, detail=localized_message("api_2d98325ea8ebe8"))
     return conv
 
 
@@ -530,19 +531,19 @@ def request_digest(conversation_id: int, payload: DigestRequest, background_task
         return view
     now = datetime.utcnow()
     if digest and digest.requested_at and digest.requested_at > now - timedelta(seconds=60):
-        raise HTTPException(status_code=429, detail='请稍后再试，原对话仍可继续查看')
+        raise HTTPException(status_code=429, detail=localized_message("api_65837c7c0642e9"))
     recent = db.scalar(select(func.count()).select_from(ConversationDigest).join(
         Conversation, Conversation.id == ConversationDigest.conversation_id,
     ).where(Conversation.user_id == user_id,
             ConversationDigest.requested_at > now - timedelta(hours=1))) or 0
     if recent >= 10:
-        raise HTTPException(status_code=429, detail='本小时整理次数较多，请稍后再试')
+        raise HTTPException(status_code=429, detail=localized_message("api_0e90744e84970d"))
     valid_reply = db.scalar(select(Message.id).where(
         Message.conversation_id == conversation_id, Message.role == 'assistant',
         func.length(func.trim(Message.content)) > 0,
     ).limit(1))
     if not valid_reply:
-        raise HTTPException(status_code=409, detail='还没有可以整理的解读内容')
+        raise HTTPException(status_code=409, detail=localized_message("api_2c756ba0f59139"))
     if not digest:
         digest = ConversationDigest(conversation_id=conversation_id)
         db.add(digest)
@@ -567,7 +568,7 @@ def rename_conversation(conversation_id: int, payload: RenameRequest,
     _owned_conversation(db, conversation_id, user_id, lock=True)
     title = payload.title.strip()
     if not title:
-        raise HTTPException(status_code=422, detail='请输入标题')
+        raise HTTPException(status_code=422, detail=localized_message("api_433da1dfe06500"))
     digest = db.get(ConversationDigest, conversation_id)
     if not digest:
         digest = ConversationDigest(conversation_id=conversation_id)

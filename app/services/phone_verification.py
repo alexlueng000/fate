@@ -3,6 +3,7 @@
 Phone verification code service using Redis for storage.
 Handles code generation, validation, and rate limiting.
 """
+from app.i18n import message as localized_message
 import random
 import string
 import time
@@ -51,21 +52,21 @@ def can_send_code_with_limits(
     rate_key = f"phone:ratelimit:{phone}"
     if redis.exists(rate_key):
         ttl = redis.ttl(rate_key)
-        return False, f"请求过于频繁，请 {ttl} 秒后重试"
+        return False, localized_message("api_ab5e78f1cacdb5", value0=f'{ttl}')
 
     # 2. Check IP rate limit
     ip_key = f"phone:ratelimit:ip:{ip_address}"
     ip_count = redis.get(ip_key)
     if ip_count and int(ip_count) >= ip_window_limit:
         ttl = redis.ttl(ip_key)
-        return False, f"该 IP 请求过于频繁，请 {ttl} 秒后重试"
+        return False, localized_message("api_018fdfc383a535", value0=f'{ttl}')
 
     # 3. Check daily limit
     today = datetime.now().strftime("%Y%m%d")
     daily_key = f"phone:daily:{phone}:{today}"
     daily_count = redis.get(daily_key)
     if daily_count and int(daily_count) >= daily_limit:
-        return False, f"今日请求次数已达上限（{daily_limit}次），请明天再试"
+        return False, localized_message("api_ff096d4a9a858b", value0=f'{daily_limit}')
 
     return True, None
 
@@ -139,7 +140,7 @@ def verify_code(
     # Check if code exists
     stored_code = redis.get(code_key)
     if not stored_code:
-        return False, "验证码已过期或不存在，请重新获取"
+        return False, localized_message("api_41bf4194b47de7")
 
     # Check attempt count
     attempts = int(redis.get(attempts_key) or 0)
@@ -147,7 +148,7 @@ def verify_code(
         # Delete code to prevent further attempts
         redis.delete(code_key)
         redis.delete(attempts_key)
-        return False, "验证码已失效，请重新获取"
+        return False, localized_message("api_e850ee3703f227")
 
     # Verify code
     if stored_code != code:
@@ -155,17 +156,17 @@ def verify_code(
         redis.incr(attempts_key)
         remaining = 5 - (attempts + 1)
         if remaining > 0:
-            return False, f"验证码错误，还剩 {remaining} 次尝试机会"
+            return False, localized_message("api_71c91e68264666", value0=f'{remaining}')
         else:
             # Max attempts reached, delete code
             redis.delete(code_key)
             redis.delete(attempts_key)
-            return False, "验证码已失效，请重新获取"
+            return False, localized_message("api_e850ee3703f227")
 
     # Verification successful, delete code (prevent reuse)
     redis.delete(code_key)
     redis.delete(attempts_key)
-    return True, "验证成功"
+    return True, localized_message("api_498b04f087d1ba")
 
 
 def validate_china_phone(phone: str) -> bool:

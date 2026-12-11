@@ -1,4 +1,5 @@
 from __future__ import annotations
+from app.i18n import message as localized_message
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, or_, select
@@ -223,7 +224,7 @@ def sync_order_refund(
     ).scalars().first()
     if not refund:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="退款单不存在"
+            status_code=status.HTTP_404_NOT_FOUND, detail=localized_message("api_482f8ad025f714")
         )
 
     try:

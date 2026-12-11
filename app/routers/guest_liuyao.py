@@ -1,4 +1,5 @@
 from __future__ import annotations
+from app.i18n import message as localized_message
 
 import json
 import uuid
@@ -56,7 +57,7 @@ def _ensure_guest_quota(db: Session, guest_session_id: str) -> None:
     if existing:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="游客每天只能免费解卦一次，登录后可继续追问或获得更多次数",
+            detail=localized_message("api_296885880ef373"),
         )
 
 
@@ -98,12 +99,12 @@ def create_guest_liuyao_paipan(
 ):
     guest_session_id = data.guest_session_id.strip()
     if len(guest_session_id) < 8 or len(guest_session_id) > 64:
-        raise HTTPException(status_code=400, detail="guest_session_id 无效")
+        raise HTTPException(status_code=400, detail=localized_message("api_f972949fa205d2"))
 
     if data.method not in ["number", "coin", "time"]:
-        raise HTTPException(status_code=400, detail="起卦方式必须是 number/coin/time")
+        raise HTTPException(status_code=400, detail=localized_message("api_d6ddf334c08cb9"))
     if data.method == "number" and (not data.numbers or len(data.numbers) != 3):
-        raise HTTPException(status_code=400, detail="数字起卦需要提供3个数字")
+        raise HTTPException(status_code=400, detail=localized_message("api_d130f440f10ef8"))
 
     timestamp = datetime.fromisoformat(data.timestamp) if data.timestamp else datetime.now()
 
@@ -119,7 +120,7 @@ def create_guest_liuyao_paipan(
         )
         paipan_result = paipan.calc()
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"排盘失败: {str(exc)}")
+        raise HTTPException(status_code=500, detail=localized_message("api_396248b70c605a", value0=f'{str(exc)}'))
 
     transient_hexagram = _build_transient_hexagram(data, timestamp, paipan_result)
     return _hexagram_payload(transient_hexagram)
@@ -133,14 +134,14 @@ def start_guest_liuyao(
 ):
     guest_session_id = data.guest_session_id.strip()
     if len(guest_session_id) < 8 or len(guest_session_id) > 64:
-        raise HTTPException(status_code=400, detail="guest_session_id 无效")
+        raise HTTPException(status_code=400, detail=localized_message("api_f972949fa205d2"))
 
     _ensure_guest_quota(db, guest_session_id)
 
     if data.method not in ["number", "coin", "time"]:
-        raise HTTPException(status_code=400, detail="起卦方式必须是 number/coin/time")
+        raise HTTPException(status_code=400, detail=localized_message("api_d6ddf334c08cb9"))
     if data.method == "number" and (not data.numbers or len(data.numbers) != 3):
-        raise HTTPException(status_code=400, detail="数字起卦需要提供3个数字")
+        raise HTTPException(status_code=400, detail=localized_message("api_d130f440f10ef8"))
 
     timestamp = datetime.fromisoformat(data.timestamp) if data.timestamp else datetime.now()
 
@@ -156,7 +157,7 @@ def start_guest_liuyao(
         )
         paipan_result = paipan.calc()
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"排盘失败: {str(exc)}")
+        raise HTTPException(status_code=500, detail=localized_message("api_396248b70c605a", value0=f'{str(exc)}'))
 
     transient_hexagram = _build_transient_hexagram(data, timestamp, paipan_result)
     hexagram_data = _hexagram_payload(transient_hexagram)

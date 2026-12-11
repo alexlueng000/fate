@@ -1,3 +1,4 @@
+from app.i18n import message as localized_message
 # app/utils/geocode_amap.py
 import os, math, time
 import requests
@@ -56,14 +57,14 @@ def geocode_city(city: str, retries: int = 2, timeout: float = 5.0) -> dict:
       {"error": "..."}
     """
     if not city:
-        return {"error": "城市名不能为空"}
+        return {"error": localized_message("api_dbef8c68279698")}
 
     if city in _geo_cache_city:
         lat, lng = _geo_cache_city[city]
         return {"city": city, "lat": lat, "lng": lng}
 
     if not AMAP_KEY:
-        return {"error": "AMAP_KEY 未设置"}
+        return {"error": localized_message("api_58a253979926bb")}
 
     params = {"address": city, "key": AMAP_KEY}
     headers = {"User-Agent": UA}
@@ -75,13 +76,13 @@ def geocode_city(city: str, retries: int = 2, timeout: float = 5.0) -> dict:
             data = r.json()
             if data.get("status") != "1":
                 info = data.get("info") or "geocode failed"
-                return {"error": f"高德返回异常: {info}"}
+                return {"error": localized_message("api_e20123c3286dd9", value0=f'{info}')}
             geos = data.get("geocodes") or []
             if not geos:
-                return {"error": f"找不到城市: {city}"}
+                return {"error": localized_message("api_3817bd837faee4", value0=f'{city}')}
             loc = geos[0].get("location")  # "lng,lat"
             if not loc or "," not in loc:
-                return {"error": "高德未返回坐标"}
+                return {"error": localized_message("api_ef4e310e6260d5")}
             lng_str, lat_str = loc.split(",", 1)
             gcj_lng = float(lng_str)
             gcj_lat = float(lat_str)
@@ -90,7 +91,7 @@ def geocode_city(city: str, retries: int = 2, timeout: float = 5.0) -> dict:
             return {"city": city, "lat": wgs_lat, "lng": wgs_lng}
         except requests.RequestException as e:
             if i == retries:
-                return {"error": f"网络异常: {e.__class__.__name__}"}
+                return {"error": localized_message("api_326b9b7b78a93a", value0=f'{e.__class__.__name__}')}
             time.sleep(1.5 * (i + 1))
 
 

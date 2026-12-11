@@ -1,5 +1,6 @@
 # app/routers/payments.py
 from __future__ import annotations
+from app.i18n import message as localized_message
 
 import httpx
 
@@ -39,7 +40,7 @@ def create_wechat_native_checkout(
 ) -> WeChatNativeCheckoutOut:
     product = get_by_code(db, body.product_code, active_only=True)
     if not product:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="商品不存在或已下架")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=localized_message("api_633f3f84fc1760"))
 
     order = order_service._create_order(db, user=current_user, product=product)  # noqa: SLF001
     try:
@@ -103,7 +104,7 @@ def simulate_payment(
         raise HTTPException(status_code=404, detail="Not found")
     product = get_by_code(db, body.product_code, active_only=True)
     if not product:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="商品不存在或已下架")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=localized_message("api_633f3f84fc1760"))
 
     # 1) 建单
     order = order_service._create_order(db, user=current_user, product=product)  # noqa: SLF001
@@ -165,7 +166,7 @@ def create_wechat_jsapi_checkout(
         )
         product = get_by_code(db, product_code, active_only=True)
         if not product:
-            raise HTTPException(status_code=404, detail="商品不存在或已下架")
+            raise HTTPException(status_code=404, detail=localized_message("api_633f3f84fc1760"))
         openid = jsapi_service.exchange_openid(body.code)
         order = order_service._create_order(db, user=current_user, product=product)
         payment, params = jsapi_service.create_prepay(db, order=order, openid=openid)
@@ -173,4 +174,4 @@ def create_wechat_jsapi_checkout(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except httpx.HTTPError as exc:
-        raise HTTPException(status_code=502, detail="微信服务连接失败，请稍后重试。") from exc
+        raise HTTPException(status_code=502, detail=localized_message("api_7c154f472dd2a8")) from exc

@@ -1,6 +1,7 @@
 # app/routers/feedback.py
 """用户反馈相关接口"""
 from __future__ import annotations
+from app.i18n import message as localized_message
 
 from datetime import datetime
 from typing import Optional, List
@@ -89,7 +90,7 @@ def create_feedback(
     if payload.type not in valid_types:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"无效的反馈类型，可选值: {', '.join(valid_types)}"
+            detail=localized_message("api_31052c68ebb57c", value0=f"{', '.join(valid_types)}")
         )
 
     feedback = Feedback(
@@ -112,7 +113,7 @@ def get_my_feedbacks(
 ) -> List[Feedback]:
     """获取我的反馈列表"""
     if not current_user:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="请先登录")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=localized_message("api_48144f96c1503b"))
 
     feedbacks = (
         db.query(Feedback)
@@ -193,7 +194,7 @@ def get_feedback_detail(
     """管理员获取反馈详情"""
     fb = db.query(Feedback).filter(Feedback.id == feedback_id).first()
     if not fb:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="反馈不存在")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=localized_message("api_4174e991ed8111"))
 
     return FeedbackAdminOut(
         id=fb.id,
@@ -223,7 +224,7 @@ def reply_feedback(
     """管理员回复反馈"""
     fb = db.query(Feedback).filter(Feedback.id == feedback_id).first()
     if not fb:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="反馈不存在")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=localized_message("api_4174e991ed8111"))
 
     fb.admin_reply = payload.reply
     fb.replied_at = datetime.now()
@@ -264,12 +265,12 @@ def update_feedback_status(
     if payload.status not in valid_statuses:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"无效的状态，可选值: {', '.join(valid_statuses)}"
+            detail=localized_message("api_25937491870b5f", value0=f"{', '.join(valid_statuses)}")
         )
 
     fb = db.query(Feedback).filter(Feedback.id == feedback_id).first()
     if not fb:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="反馈不存在")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=localized_message("api_4174e991ed8111"))
 
     fb.status = payload.status
     db.commit()

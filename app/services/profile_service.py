@@ -3,6 +3,7 @@
 用户档案服务
 负责创建、更新、查询用户命盘档案
 """
+from app.i18n import message as localized_message
 from datetime import date, datetime, time
 from typing import Optional
 
@@ -227,7 +228,7 @@ class ProfileService:
                 return {
                     "error": result["error"],
                     "status": "failed",
-                    "message": "命盘计算失败，请检查出生信息是否正确"
+                    "message": localized_message("api_28669994a906d8")
                 }
 
             return result
@@ -237,5 +238,5 @@ class ProfileService:
             return {
                 "error": str(e),
                 "status": "failed",
-                "message": "命盘计算失败，请检查出生信息是否正确"
+                "message": localized_message("api_28669994a906d8")
             }

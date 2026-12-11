@@ -1,5 +1,6 @@
 # app/deps.py
 from __future__ import annotations
+from app.i18n import message as localized_message
 
 from typing import Optional
 
@@ -126,7 +127,7 @@ def _extract_bearer_token_strict(request: Request) -> str:
     """严格版本：没有 token 时抛异常"""
     auth_header = request.headers.get("Authorization")
     if not auth_header or not auth_header.startswith("Bearer "):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="未登录")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=localized_message("api_c1f65837307903"))
     return auth_header.split(" ", 1)[1].strip()
 
 def get_current_user_or_401(request: Request) -> int:
@@ -137,14 +138,14 @@ def get_current_user_or_401(request: Request) -> int:
     try:
         payload = decode_token(token)
     except Exception:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token 无效或已过期")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=localized_message("api_a9555d80cfdca4"))
     sub = payload.get("sub")
     if not sub:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token 缺少用户标识")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=localized_message("api_d184a477b4648f"))
     try:
         return int(sub)
     except ValueError:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token 用户标识非法")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=localized_message("api_50f7da3a2df220"))
 
 def get_current_user_obj_or_401(
     request: Request,
@@ -156,7 +157,7 @@ def get_current_user_obj_or_401(
     user_id = get_current_user_or_401(request)
     user = db.get(User, user_id)
     if not user:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="用户不存在或已被删除")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=localized_message("api_9af525f329448b"))
     # 如果有“禁用/冻结”字段，在这里加校验
     # if user.is_disabled: raise HTTPException(403, "账号已禁用")
     return user

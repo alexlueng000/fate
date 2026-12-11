@@ -1,4 +1,5 @@
 from __future__ import annotations
+from app.i18n import message as localized_message
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session
@@ -50,7 +51,7 @@ def rename_conversation(
 ):
     c = db.get(Conversation, req.conversation_id)
     if not c or c.user_id != user_id:
-        raise HTTPException(status_code=404, detail="会话不存在")
+        raise HTTPException(status_code=404, detail=localized_message("api_2d98325ea8ebe8"))
     c.title = req.title.strip() or "未命名会话"
     db.add(c)
     db.commit()
@@ -65,7 +66,7 @@ def delete_conversation(
 ):
     c = db.get(Conversation, req.conversation_id)
     if not c or c.user_id != user_id:
-        raise HTTPException(status_code=404, detail="会话不存在")
+        raise HTTPException(status_code=404, detail=localized_message("api_2d98325ea8ebe8"))
     db.delete(c)
     db.commit()
     return
@@ -82,7 +83,7 @@ def get_history(
     # 权限校验
     c = db.get(Conversation, conversation_id)
     if not c or c.user_id != user_id:
-        raise HTTPException(status_code=404, detail="会话不存在")
+        raise HTTPException(status_code=404, detail=localized_message("api_2d98325ea8ebe8"))
 
     # 分页：按时间（id）升序
     total = db.scalar(

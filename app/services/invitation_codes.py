@@ -1,5 +1,6 @@
 # app/services/invitation_codes.py
 from __future__ import annotations
+from app.i18n import message as localized_message
 
 import secrets
 import string
@@ -43,32 +44,32 @@ def validate_code(db: Session, code: str) -> Tuple[bool, str, Optional[Invitatio
     返回: (is_valid, error_message, invitation_code_object)
     """
     if not code:
-        return False, "请输入邀请码", None
+        return False, localized_message("api_884fcf3305da85"), None
 
     inv_code = get_by_code(db, code)
     if not inv_code:
-        return False, "邀请码不存在", None
+        return False, localized_message("api_75b5a33009cbed"), None
 
     if inv_code.status == 0:
-        return False, "该邀请码已被禁用", None
+        return False, localized_message("api_69fc8598bdfd77"), None
 
     if inv_code.status == 2:
-        return False, "该邀请码已过期", None
+        return False, localized_message("api_cece799ad38d4c"), None
 
     # 检查过期时间
     if inv_code.expires_at:
         now = datetime.now(timezone.utc)
         exp = inv_code.expires_at.replace(tzinfo=timezone.utc) if inv_code.expires_at.tzinfo is None else inv_code.expires_at
         if now > exp:
-            return False, "该邀请码已过期", None
+            return False, localized_message("api_cece799ad38d4c"), None
 
     # 检查使用次数
     # 如果 max_uses > 1，即使 code_type 是 single_use 也按多次使用处理
     if inv_code.max_uses == 1 and inv_code.used_count >= 1:
-        return False, "该邀请码已被使用", None
+        return False, localized_message("api_2213b329b65953"), None
 
     if inv_code.max_uses > 1 and inv_code.used_count >= inv_code.max_uses:
-        return False, "该邀请码已达到使用上限", None
+        return False, localized_message("api_f8f009954c69fc"), None
 
     # max_uses == 0 表示无限使用，不检查次数
 

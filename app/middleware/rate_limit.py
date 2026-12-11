@@ -2,6 +2,7 @@
 """
 简单的 IP 速率限制中间件
 """
+from app.i18n import message as localized_message
 import time
 from collections import defaultdict
 from fastapi import Request, HTTPException
@@ -36,7 +37,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         if len(self.requests[client_ip]) >= self.max_requests:
             raise HTTPException(
                 status_code=429,
-                detail=f"请求过于频繁，请 {self.window_seconds} 秒后再试"
+                detail=localized_message("api_079be1f4d3b13a", value0=f'{self.window_seconds}')
             )
 
         # 记录本次请求

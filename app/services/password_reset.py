@@ -4,6 +4,7 @@
 - 频率限制
 """
 from __future__ import annotations
+from app.i18n import message as localized_message
 
 import random
 import string
@@ -62,7 +63,7 @@ def can_send_code(db: Session, email: str) -> Tuple[bool, Optional[str]]:
             created_at = created_at.replace(tzinfo=timezone.utc)
         wait_seconds = RATE_LIMIT_SECONDS - int((now - created_at).total_seconds())
         if wait_seconds > 0:
-            return False, f"请求过于频繁，请 {wait_seconds} 秒后重试"
+            return False, localized_message("api_ab5e78f1cacdb5", value0=f'{wait_seconds}')
 
     # 检查每日限制
     today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -77,7 +78,7 @@ def can_send_code(db: Session, email: str) -> Tuple[bool, Optional[str]]:
     ).scalar() or 0
 
     if daily_count >= DAILY_LIMIT:
-        return False, f"今日请求次数已达上限（{DAILY_LIMIT}次），请明天再试"
+        return False, localized_message("api_ff096d4a9a858b", value0=f'{DAILY_LIMIT}')
 
     return True, None
 
@@ -139,7 +140,7 @@ def verify_and_reset_password(
     # 查找用户
     user = get_by_email(db, email)
     if not user:
-        return False, "邮箱不存在"
+        return False, localized_message("api_b30d2bd20803f5")
 
     # 查找有效的验证码
     reset_code = db.execute(
@@ -156,11 +157,11 @@ def verify_and_reset_password(
     ).scalars().first()
 
     if not reset_code:
-        return False, "验证码已过期或不存在，请重新获取"
+        return False, localized_message("api_41bf4194b47de7")
 
     # 检查失败次数
     if reset_code.failed_attempts >= MAX_FAILED_ATTEMPTS:
-        return False, "验证码已失效，请重新获取"
+        return False, localized_message("api_e850ee3703f227")
 
     # 验证验证码
     if reset_code.code != code:
@@ -168,9 +169,9 @@ def verify_and_reset_password(
         db.flush()
         remaining = MAX_FAILED_ATTEMPTS - reset_code.failed_attempts
         if remaining > 0:
-            return False, f"验证码错误，还剩 {remaining} 次尝试机会"
+            return False, localized_message("api_71c91e68264666", value0=f'{remaining}')
         else:
-            return False, "验证码已失效，请重新获取"
+            return False, localized_message("api_e850ee3703f227")
 
     # 验证成功，重置密码
     try:
@@ -181,7 +182,7 @@ def verify_and_reset_password(
         reset_code.is_used = True
         db.flush()
 
-        return True, "密码重置成功"
+        return True, localized_message("api_b2b756749e193d")
 
     except ValueError as e:
         return False, str(e)

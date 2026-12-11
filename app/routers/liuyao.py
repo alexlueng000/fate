@@ -3,6 +3,7 @@
 六爻玄机 API 路由
 提供排盘、AI解卦、历史记录等功能
 """
+from app.i18n import message as localized_message
 from typing import List, Optional
 from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -113,11 +114,11 @@ def create_paipan(
     """
     # 验证起卦方式
     if req.method not in ["number", "coin", "time"]:
-        raise HTTPException(status_code=400, detail="起卦方式必须是 number/coin/time")
+        raise HTTPException(status_code=400, detail=localized_message("api_d6ddf334c08cb9"))
 
     # 数字起卦需要提供3个数字
     if req.method == "number" and (not req.numbers or len(req.numbers) != 3):
-        raise HTTPException(status_code=400, detail="数字起卦需要提供3个数字")
+        raise HTTPException(status_code=400, detail=localized_message("api_d130f440f10ef8"))
 
     # 解析时间
     timestamp = datetime.fromisoformat(req.timestamp) if req.timestamp else datetime.now()
@@ -136,7 +137,7 @@ def create_paipan(
         result = paipan.calc()
     except Exception as e:
         logger.error(f"排盘失败: {e}")
-        raise HTTPException(status_code=500, detail=f"排盘失败: {str(e)}")
+        raise HTTPException(status_code=500, detail=localized_message("api_396248b70c605a", value0=f'{str(e)}'))
 
     # 保存到数据库
     hexagram = LiuyaoHexagram(
@@ -201,7 +202,7 @@ def get_hexagram(
     ).first()
 
     if not hexagram:
-        raise HTTPException(status_code=404, detail="卦象不存在")
+        raise HTTPException(status_code=404, detail=localized_message("api_8fcf65a102f9b7"))
 
     return HexagramDetailResponse.model_validate(hexagram)
 
@@ -221,7 +222,7 @@ def delete_hexagram(
     ).first()
 
     if not hexagram:
-        raise HTTPException(status_code=404, detail="卦象不存在")
+        raise HTTPException(status_code=404, detail=localized_message("api_8fcf65a102f9b7"))
 
     db.delete(hexagram)
     db.flush()
@@ -266,7 +267,7 @@ def interpret_hexagram(
     ).first()
 
     if not hexagram:
-        raise HTTPException(status_code=404, detail="卦象不存在")
+        raise HTTPException(status_code=404, detail=localized_message("api_8fcf65a102f9b7"))
 
     # 提取动爻
     moving_lines = []
@@ -411,7 +412,7 @@ def _load_user_hexagram(db: Session, hexagram_id: str, user: User) -> LiuyaoHexa
         LiuyaoHexagram.user_id == user.id,
     ).first()
     if not hexagram:
-        raise HTTPException(status_code=404, detail="卦象不存在")
+        raise HTTPException(status_code=404, detail=localized_message("api_8fcf65a102f9b7"))
     return hexagram
 
 
@@ -480,7 +481,7 @@ def liuyao_chat_send(
         return result if isinstance(result, StreamingResponse) else LiuyaoChatReply(conversation_id=req.conversation_id, reply=result)
     allowed, msg, _ = QuotaService.check_available(db, current_user.id, "liuyao_chat")
     if not allowed:
-        raise HTTPException(status_code=429, detail=f"配额已用完：{msg}")
+        raise HTTPException(status_code=429, detail=localized_message("api_dcaaf51c1a7e04", value0=f'{msg}'))
     try:
         result = send_liuyao_chat(
             conversation_id=req.conversation_id,
@@ -523,7 +524,7 @@ def liuyao_chat_quick(
         return result if isinstance(result, StreamingResponse) else LiuyaoChatReply(conversation_id=req.conversation_id, reply=result)
     allowed, msg, _ = QuotaService.check_available(db, current_user.id, "liuyao_chat")
     if not allowed:
-        raise HTTPException(status_code=429, detail=f"配额已用完：{msg}")
+        raise HTTPException(status_code=429, detail=localized_message("api_dcaaf51c1a7e04", value0=f'{msg}'))
     try:
         result = quick_liuyao_chat(
             conversation_id=req.conversation_id,
