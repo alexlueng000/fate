@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from app.models import User, UserProfile
 from app.schemas.profile import ProfileCreateRequest, ProfileUpdateRequest
 from app.routers.bazi import PaipanIn, calc_bazi
+from app.bazi_engine.enrichment import enrich_chart
 
 
 class ProfileService:
@@ -20,7 +21,26 @@ class ProfileService:
     @staticmethod
     def get_user_profile(db: Session, user_id: int) -> Optional[UserProfile]:
         """获取用户档案"""
-        return db.query(UserProfile).filter(UserProfile.user_id == user_id).first()
+        profile = db.query(UserProfile).filter(UserProfile.user_id == user_id).first()
+        if profile is None or enrich_chart(profile.bazi_chart) is profile.bazi_chart:
+            return profile
+
+        # Re-read under a row lock so a concurrent birth-data edit is preserved.
+        profile = (
+            db.query(UserProfile)
+            .filter(UserProfile.user_id == user_id)
+            .populate_existing()
+            .with_for_update()
+            .first()
+        )
+        if profile is not None:
+            enriched = enrich_chart(profile.bazi_chart)
+            if enriched is not profile.bazi_chart:
+                profile.bazi_chart = enriched
+        db.commit()
+        if profile is not None:
+            db.refresh(profile)
+        return profile
 
     @staticmethod
     def create_profile(

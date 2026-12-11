@@ -19,6 +19,7 @@ from .. import models
 from ..utils import geo_amap
 from app.models.chat import Conversation, Message
 from app.models.profile import UserProfile
+from app.bazi_engine.enrichment import enrich_chart
 from app.core.logging import get_logger
 
 logger = get_logger("bazi")
@@ -265,8 +266,10 @@ def get_today_reminder(
     user_id: int = Depends(get_current_user_or_401),
 ):
     """Return a low-pressure daily reminder based on profile and recent focus."""
+    from app.services.profile_service import ProfileService
+
     lunar_info = _build_today_lunar_info()
-    profile = db.query(UserProfile).filter(UserProfile.user_id == user_id).first()
+    profile = ProfileService.get_user_profile(db, user_id)
     day_master = _get_day_master_from_chart(profile.bazi_chart if profile else None)
     focus = _infer_recent_focus(db, user_id)
     return _build_reminder_payload(focus, lunar_info, day_master)
@@ -396,7 +399,7 @@ def calc_bazi(body: PaipanIn):
         logger.info("calc_paipan_completed", gender=body.gender, four_pillars=four_pillars)
 
         # 5) 返回同结构（含真太阳时校正后的公历日期，供 AI 直接引用）
-        return {
+        return enrich_chart({
             "mingpan": {
                 "gender": body.gender,
                 "four_pillars": four_pillars,
@@ -405,7 +408,7 @@ def calc_bazi(body: PaipanIn):
                 "calculation_version": "legacy-1.1",
                 **time_metadata,
             }
-        }
+        })
     except Exception as e:
         logger.exception("calc_paipan_error", error=str(e))
         return {"error": f"{type(e).__name__}: {e}"}
