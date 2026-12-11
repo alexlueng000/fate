@@ -4,6 +4,7 @@ import json
 import uuid
 from datetime import datetime, timedelta
 from fastapi import HTTPException
+from pydantic import ValidationError
 from sqlalchemy import select, text
 from app.models.profile import UserProfile
 from app.models.chart_analysis import ChartAnalysis
@@ -65,9 +66,24 @@ def run_analysis(reservation):
             {'role': 'user', 'content': json.dumps({'facts': reservation['facts'], 'output_schema': Interpretation.model_json_schema()}, ensure_ascii=False)},
         ], model=reservation['model'], thinking=False, require_complete=True)
         result = Interpretation.model_validate_json(raw).model_dump(mode='json')
-    except Exception:
+    except ValidationError as exc:
         from app.core.logging import get_logger
-        get_logger('chart_analysis').warning('generation_or_validation_failed', job_id=reservation['id'])
+        # Exclude model output and validation context from diagnostic logs.
+        get_logger('chart_analysis').error(
+            'analysis_validation_failed',
+            job_id=reservation['id'],
+            model=reservation['model'],
+            errors=exc.errors(include_input=False, include_context=False, include_url=False),
+        )
+    except Exception as exc:
+        from app.core.logging import get_logger
+        get_logger('chart_analysis').error(
+            'analysis_generation_failed',
+            job_id=reservation['id'],
+            model=reservation['model'],
+            error_type=type(exc).__name__,
+            error=str(exc),
+        )
     with SessionLocal() as db:
         job = db.scalar(select(ChartAnalysis).where(ChartAnalysis.id == reservation['id']).with_for_update())
         if job and job.state == 'pending' and job.token == reservation['token'] and job.lease_until > datetime.utcnow():

@@ -83,7 +83,11 @@ def test_worker_validates_result_and_fences_old_attempt(db, monkeypatch):
     assert prepare(db, 1)[0]['result']['strength']['uncertain'] is True
 
 
-def test_worker_rejects_invalid_json_without_caching_success(db, monkeypatch):
+@pytest.mark.parametrize('response, error_type, location', [
+    ('invalid json', 'json_invalid', ()),
+    ('{}', 'missing', ('strength',)),
+])
+def test_worker_rejects_invalid_json_without_caching_success(db, monkeypatch, response, error_type, location):
     import sys
     from types import SimpleNamespace
     from sqlalchemy.orm import sessionmaker
@@ -91,10 +95,45 @@ def test_worker_rejects_invalid_json_without_caching_success(db, monkeypatch):
     import app.db
     monkeypatch.setattr(app.db, 'SessionLocal', sessionmaker(bind=db.bind))
     monkeypatch.setitem(sys.modules, 'app.chat.deepseek_client', SimpleNamespace(
-        set_caller=lambda _: None, call_deepseek=lambda *args, **kwargs: 'invalid json'))
-    monkeypatch.setitem(sys.modules, 'app.core.logging', SimpleNamespace(get_logger=lambda _: SimpleNamespace(warning=lambda *a, **k: None)))
+        set_caller=lambda _: None, call_deepseek=lambda *args, **kwargs: response))
+    logs = []
+    monkeypatch.setitem(sys.modules, 'app.core.logging', SimpleNamespace(
+        get_logger=lambda _: SimpleNamespace(error=lambda event, **fields: logs.append((event, fields)))))
     _, reservation = prepare(db, 1, True)
     run_analysis(reservation)
     db.expire_all()
     job = db.get(ChartAnalysis, reservation['id'])
     assert job.state == 'failed' and job.result is None
+    event, fields = logs[0]
+    assert event == 'analysis_validation_failed'
+    assert fields['job_id'] == reservation['id']
+    assert fields['model'] == reservation['model']
+    assert any(error['type'] == error_type and error['loc'] == location for error in fields['errors'])
+    assert all('input' not in error and 'ctx' not in error for error in fields['errors'])
+
+
+def test_worker_logs_generation_failure(db, monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    from sqlalchemy.orm import sessionmaker
+    from app.services.chart_analysis import run_analysis
+    import app.db
+
+    def fail_generation(*args, **kwargs):
+        raise RuntimeError('upstream unavailable')
+
+    logs = []
+    monkeypatch.setattr(app.db, 'SessionLocal', sessionmaker(bind=db.bind))
+    monkeypatch.setitem(sys.modules, 'app.chat.deepseek_client', SimpleNamespace(
+        set_caller=lambda _: None, call_deepseek=fail_generation))
+    monkeypatch.setitem(sys.modules, 'app.core.logging', SimpleNamespace(
+        get_logger=lambda _: SimpleNamespace(error=lambda event, **fields: logs.append((event, fields)))))
+    _, reservation = prepare(db, 1, True)
+    run_analysis(reservation)
+    db.expire_all()
+    job = db.get(ChartAnalysis, reservation['id'])
+    assert job.state == 'failed' and job.result is None
+    assert logs == [('analysis_generation_failed', {
+        'job_id': reservation['id'], 'model': reservation['model'],
+        'error_type': 'RuntimeError', 'error': 'upstream unavailable',
+    })]
