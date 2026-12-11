@@ -31,6 +31,7 @@ from .personal_report_request import PersonalReportRequest
 from .chat_turn_request import ChatTurnRequest
 from .liuyao_opening_request import LiuyaoOpeningRequest
 from .bazi_opening_request import BaziOpeningRequest
+from .chart_analysis import ChartAnalysis
 
 
 __all__ = [

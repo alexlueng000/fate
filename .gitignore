@@ -34,6 +34,7 @@ migrations/
 !migrations/
 migrations/*
 !migrations/add_refund_ledger_tables.sql
+!migrations/2026-12-11_chart_analyses.sql
 alembic.ini
 alembic/
 
@@ -52,5 +53,6 @@ docs/
 !docs/
 docs/*
 !docs/stage-consultation-plan.md
+!docs/chart-analysis.md
 kb_index/bazi/
 kb_index/liuyao/

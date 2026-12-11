@@ -4,7 +4,7 @@
 """
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from sqlalchemy import select
@@ -21,6 +21,29 @@ from app.schemas.profile import (
 from app.services.profile_service import ProfileService
 
 router = APIRouter(prefix="/api/profile", tags=["profile"])
+
+
+def _analysis_response(db, user_id, generate=False, background=None):
+    from sqlalchemy.exc import SQLAlchemyError
+    from app.services.chart_analysis import prepare, run_analysis
+    try:
+        payload, reservation = prepare(db, user_id, generate)
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise HTTPException(503, '命盘分析存储不可用，请确认已执行 chart_analyses 数据库迁移。') from exc
+    if reservation:
+        background.add_task(run_analysis, reservation)
+    return payload
+
+
+@router.get('/analysis')
+def get_chart_analysis(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    return _analysis_response(db, current_user.id)
+
+
+@router.post('/analysis', status_code=202)
+def generate_chart_analysis(background: BackgroundTasks, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    return _analysis_response(db, current_user.id, True, background)
 
 
 def _report_source(db, profile):

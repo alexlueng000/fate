@@ -189,6 +189,18 @@ def start_chat(
                 paipan=paipan,
                 include_suggested_questions=False,  # 报告是一次性全量解读，不生成追问
             )
+            if profile_id and db:
+                # Optional analysis must not break legacy report generation before migration.
+                from app.services.chart_analysis import cached_analysis
+                from sqlalchemy.exc import SQLAlchemyError
+                try:
+                    with db.begin_nested():
+                        interpretation = cached_analysis(db, profile_id, paipan)
+                except (SQLAlchemyError, HTTPException, ValueError):
+                    interpretation = None
+                if interpretation:
+                    composed += '\n\n【已保存的本命盘分析】\n' + json.dumps(interpretation, ensure_ascii=False)
+                    composed += '\n报告中的强弱、格局、扶抑和调候结论须与此结果一致，保留无法确定项，不另行编造相反结论。'
 
         # 4）初始化会话、写入缓存耗时
         with utils.timer("pre_conv_init", spans):
