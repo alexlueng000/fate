@@ -2,7 +2,7 @@
 import hashlib
 import json
 from typing import Literal
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 from .schemas import StrictModel, Pillar, FourPillars
 from .enrichment import enrich_chart
 from .relations import analyze_four_pillars_relations
@@ -53,6 +53,24 @@ class Finding(StrictModel):
     uncertain: bool
 
 
+class StrengthFinding(Finding):
+    label: Literal['身强', '偏强', '中和', '偏弱', '身弱', '从强', '从弱', '无法确定']
+
+    @field_validator('label', mode='before')
+    @classmethod
+    def normalize_label(cls, value):
+        # Only normalize explicit synonyms; never infer from narrative text.
+        if not isinstance(value, str):
+            return value
+        value = value.strip()
+        aliases = {
+            '日主身强': '身强', '日主偏强': '偏强', '身偏强': '偏强',
+            '日主中和': '中和', '日主偏弱': '偏弱', '身偏弱': '偏弱',
+            '日主身弱': '身弱', '日主从强': '从强', '日主从弱': '从弱',
+        }
+        return aliases.get(value, value)
+
+
 class ElementAdvice(StrictModel):
     elements: list[Literal['木', '火', '土', '金', '水']] = Field(max_length=5)
     basis: list[str] = Field(min_length=1, max_length=8)
@@ -60,7 +78,7 @@ class ElementAdvice(StrictModel):
 
 
 class Interpretation(StrictModel):
-    strength: Finding
+    strength: StrengthFinding
     pattern: Finding
     useful: ElementAdvice
     unfavorable: ElementAdvice
@@ -70,8 +88,6 @@ class Interpretation(StrictModel):
 
     @model_validator(mode='after')
     def coherent_advice(self):
-        if self.strength.label not in ('身强', '偏强', '中和', '偏弱', '身弱', '从强', '从弱', '无法确定'):
-            raise ValueError('unsupported strength label')
         for finding in (self.strength, self.pattern):
             if finding.uncertain and finding.label != '无法确定':
                 raise ValueError('uncertain findings must be explicit')

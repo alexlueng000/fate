@@ -61,11 +61,38 @@ def run_analysis(reservation):
     result = None
     try:
         set_caller('chart_analysis')
-        raw = call_deepseek([
+        messages = [
             {'role': 'system', 'content': reservation['prompt']},
             {'role': 'user', 'content': json.dumps({'facts': reservation['facts'], 'output_schema': Interpretation.model_json_schema()}, ensure_ascii=False)},
-        ], model=reservation['model'], thinking=False, require_complete=True)
-        result = Interpretation.model_validate_json(raw).model_dump(mode='json')
+        ]
+        # A single correction call is allowed; provider failures are not retried here.
+        for attempt in range(2):
+            raw = call_deepseek(messages, model=reservation['model'], thinking=False, require_complete=True)
+            try:
+                result = Interpretation.model_validate_json(raw).model_dump(mode='json')
+                break
+            except ValidationError as exc:
+                from app.core.logging import get_logger
+                errors = exc.errors(include_input=False, include_context=False, include_url=False)
+                label = None
+                try:
+                    parsed = json.loads(raw)
+                    strength = parsed.get('strength') if isinstance(parsed, dict) else None
+                    if isinstance(strength, dict) and isinstance(strength.get('label'), str):
+                        label = strength['label'][:100]
+                except (ValueError, TypeError):
+                    pass
+                get_logger('chart_analysis').error(
+                    'analysis_validation_failed', job_id=reservation['id'],
+                    model=reservation['model'], attempt=attempt + 1,
+                    strength_label=label, errors=errors,
+                )
+                if attempt == 1:
+                    break
+                messages.extend([
+                    {'role': 'assistant', 'content': raw},
+                    {'role': 'user', 'content': '上次结果未通过校验。请根据原始事实与 output_schema 纠正，返回完整 JSON，不要 Markdown 代码块；不要为了通过校验编造结论。校验错误：' + json.dumps(errors, ensure_ascii=False)},
+                ])
     except ValidationError as exc:
         from app.core.logging import get_logger
         # Exclude model output and validation context from diagnostic logs.

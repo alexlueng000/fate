@@ -36,3 +36,21 @@ def test_uncertainty_and_conflicting_advice_validation():
     bad['useful']['uncertain'] = False
     bad['unfavorable'] = bad['useful']
     with pytest.raises(ValidationError): Interpretation.model_validate(bad)
+
+
+@pytest.mark.parametrize('label, expected', [('日主偏弱', '偏弱'), ('身偏强', '偏强'), (' 身弱 ', '身弱')])
+def test_strength_normalizes_explicit_aliases(label, expected):
+    payload = result()
+    payload['strength'] = {'label': label, 'basis': ['test'], 'uncertain': False}
+    assert Interpretation.model_validate(payload).strength.label == expected
+
+
+def test_strength_schema_and_unknown_label():
+    schema = Interpretation.model_json_schema()
+    assert schema['$defs']['StrengthFinding']['properties']['label']['enum'] == [
+        '身强', '偏强', '中和', '偏弱', '身弱', '从强', '从弱', '无法确定']
+    payload = result()
+    payload['strength'] = {'label': '可能偏弱也可能从弱', 'basis': ['test'], 'uncertain': False}
+    with pytest.raises(ValidationError) as exc:
+        Interpretation.model_validate(payload)
+    assert exc.value.errors()[0]['loc'] == ('strength', 'label')

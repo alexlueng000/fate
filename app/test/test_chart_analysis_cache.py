@@ -110,6 +110,41 @@ def test_worker_rejects_invalid_json_without_caching_success(db, monkeypatch, re
     assert fields['model'] == reservation['model']
     assert any(error['type'] == error_type and error['loc'] == location for error in fields['errors'])
     assert all('input' not in error and 'ctx' not in error for error in fields['errors'])
+    assert len(logs) == 2
+    assert [fields['attempt'] for _, fields in logs] == [1, 2]
+
+
+def test_worker_corrects_invalid_strength_once(db, monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    from sqlalchemy.orm import sessionmaker
+    from app.services.chart_analysis import run_analysis
+    from app.test.bazi_engine.test_interpretation import result
+    import app.db
+
+    invalid = result()
+    invalid['strength'] = {'label': '强弱未知标签', 'basis': ['test'], 'uncertain': False}
+    calls, logs = [], []
+
+    def generate(messages, **kwargs):
+        calls.append(list(messages))
+        return json.dumps(invalid if len(calls) == 1 else result(), ensure_ascii=False)
+
+    monkeypatch.setattr(app.db, 'SessionLocal', sessionmaker(bind=db.bind))
+    monkeypatch.setitem(sys.modules, 'app.chat.deepseek_client', SimpleNamespace(
+        set_caller=lambda _: None, call_deepseek=generate))
+    monkeypatch.setitem(sys.modules, 'app.core.logging', SimpleNamespace(
+        get_logger=lambda _: SimpleNamespace(error=lambda event, **fields: logs.append((event, fields)))))
+    _, reservation = prepare(db, 1, True)
+    run_analysis(reservation)
+    db.expire_all()
+    job = db.get(ChartAnalysis, reservation['id'])
+    assert job.state == 'succeeded'
+    assert job.result['strength']['label'] == '无法确定'
+    assert len(calls) == 2
+    assert calls[1][-2]['role'] == 'assistant'
+    assert 'literal_error' in calls[1][-1]['content']
+    assert logs[0][1]['strength_label'] == '强弱未知标签'
 
 
 def test_worker_logs_generation_failure(db, monkeypatch):
