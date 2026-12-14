@@ -3,6 +3,8 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Optional
 
+from sqlalchemy.dialects.mysql import INTEGER as FK_INTEGER
+
 from sqlalchemy import (
     DateTime,
     Integer,
@@ -94,7 +96,7 @@ class InvitationCode(Base):
 
     # 创建者（管理员用户ID）
     created_by: Mapped[Optional[int]] = mapped_column(
-        UBIGINT(unsigned=True),
+        FK_INTEGER(unsigned=True),
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
         comment="创建者用户ID"
@@ -170,7 +172,7 @@ class InvitationCodeUsage(Base):
     )
 
     user_id: Mapped[int] = mapped_column(
-        UBIGINT(unsigned=True),
+        FK_INTEGER(unsigned=True),
         ForeignKey("users.id", ondelete="CASCADE"),
         nullable=False,
         comment="使用者用户ID"

@@ -3,6 +3,8 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Optional
 
+from sqlalchemy.dialects.mysql import INTEGER as FK_INTEGER
+
 from sqlalchemy import (
     CheckConstraint,
     DateTime,
@@ -29,7 +31,7 @@ class QuotaLedger(Base):
         UBIGINT(unsigned=True), primary_key=True, autoincrement=True
     )
     user_id: Mapped[int] = mapped_column(
-        UBIGINT(unsigned=True),
+        FK_INTEGER(unsigned=True),
         ForeignKey("users.id", ondelete="RESTRICT"),
         nullable=False,
     )

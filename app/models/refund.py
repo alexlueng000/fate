@@ -3,6 +3,8 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Optional
 
+from sqlalchemy.dialects.mysql import INTEGER as FK_INTEGER
+
 from sqlalchemy import (
     CheckConstraint,
     DateTime,
@@ -34,7 +36,7 @@ class Refund(Base):
         nullable=False,
     )
     user_id: Mapped[int] = mapped_column(
-        UBIGINT(unsigned=True),
+        FK_INTEGER(unsigned=True),
         ForeignKey("users.id", ondelete="RESTRICT"),
         nullable=False,
     )
@@ -46,7 +48,7 @@ class Refund(Base):
     reason: Mapped[Optional[str]] = mapped_column(String(256), nullable=True)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="CREATED")
     requested_by: Mapped[Optional[int]] = mapped_column(
-        UBIGINT(unsigned=True),
+        FK_INTEGER(unsigned=True),
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
     )

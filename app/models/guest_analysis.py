@@ -3,6 +3,8 @@ from __future__ import annotations
 from datetime import date, datetime, time
 from typing import Literal, Optional
 
+from sqlalchemy.dialects.mysql import INTEGER as FK_INTEGER
+
 from sqlalchemy import Date, DateTime, Enum, ForeignKey, Index, String, Text, Time, func
 from sqlalchemy.dialects.mysql import BIGINT, DECIMAL, JSON, MEDIUMTEXT
 from sqlalchemy.orm import Mapped, mapped_column
@@ -22,7 +24,7 @@ class GuestAnalysis(Base):
     public_id: Mapped[str] = mapped_column(String(36), unique=True, nullable=False)
     guest_session_id: Mapped[str] = mapped_column(String(64), nullable=False)
     user_id: Mapped[Optional[int]] = mapped_column(
-        BIGINT(unsigned=True),
+        FK_INTEGER(unsigned=True),
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
     )

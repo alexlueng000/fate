@@ -4,6 +4,8 @@ from __future__ import annotations
 from datetime import datetime
 from typing import TYPE_CHECKING, List, Literal, Optional
 
+from sqlalchemy.dialects.mysql import INTEGER as FK_INTEGER
+
 from sqlalchemy import (
     Enum,
     ForeignKey,
@@ -40,14 +42,14 @@ class Conversation(Base):
     )
 
     user_id: Mapped[int] = mapped_column(
-        Integer,
+        FK_INTEGER(unsigned=True),
         ForeignKey("users.id", ondelete="CASCADE"),
         index=True,
         nullable=False,
     )
 
     profile_id: Mapped[Optional[int]] = mapped_column(
-        Integer,
+        FK_INTEGER(unsigned=True),
         ForeignKey("user_profiles.id", ondelete="SET NULL"),
         index=True,
         nullable=True,
@@ -131,7 +133,7 @@ class Message(Base):
     )
 
     user_id: Mapped[int] = mapped_column(
-        Integer,
+        FK_INTEGER(unsigned=True),
         ForeignKey("users.id", ondelete="CASCADE"),
         index=True,
         nullable=False,

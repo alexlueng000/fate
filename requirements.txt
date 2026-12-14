@@ -86,3 +86,5 @@ tencentcloud-sdk-python>=3.0.1000
 # to use CPU-only version and reduce image size
 # torch>=2.0.0 --index-url https://download.pytorch.org/whl/cpu
 # -----------------------------
+
+python-multipart

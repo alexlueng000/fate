@@ -4,6 +4,8 @@ from __future__ import annotations
 from datetime import datetime
 from typing import TYPE_CHECKING, Optional
 
+from sqlalchemy.dialects.mysql import INTEGER as FK_INTEGER
+
 from sqlalchemy import (
     ForeignKey,
     Index,
@@ -44,7 +46,7 @@ class LiuyaoHexagram(Base):
     )
 
     user_id: Mapped[int] = mapped_column(
-        BIGINT(unsigned=True),
+        FK_INTEGER(unsigned=True),
         ForeignKey("users.id", ondelete="CASCADE"),
         nullable=False,
         index=True,

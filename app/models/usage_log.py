@@ -4,6 +4,8 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Optional
 
+from sqlalchemy.dialects.mysql import INTEGER as FK_INTEGER
+
 from sqlalchemy import (
     ForeignKey,
     Index,
@@ -33,7 +35,7 @@ class UsageLog(Base):
     )
 
     user_id: Mapped[int] = mapped_column(
-        UBIGINT(unsigned=True),
+        FK_INTEGER(unsigned=True),
         ForeignKey("users.id", ondelete="CASCADE"),
         index=True,
         nullable=False,

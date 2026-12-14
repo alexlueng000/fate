@@ -4,6 +4,8 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Optional
 
+from sqlalchemy.dialects.mysql import INTEGER as FK_INTEGER
+
 from sqlalchemy import (
     Enum,
     ForeignKey,
@@ -39,7 +41,7 @@ class MessageRating(Base):
     )
 
     user_id: Mapped[Optional[int]] = mapped_column(
-        UBIGINT(unsigned=True),
+        FK_INTEGER(unsigned=True),
         ForeignKey("users.id", ondelete="SET NULL"),
         index=True,
         nullable=True,
