@@ -37,6 +37,7 @@ class BirthInput(StrictModel):
     birthplace: Optional[str] = None
     latitude: Optional[float] = Field(default=None, ge=-90, le=90)
     longitude: Optional[float] = Field(default=None, ge=-180, le=180)
+    fold: Literal[0, 1] | None = None
     leap_month: bool = False
 
     @field_validator("local_datetime")

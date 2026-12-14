@@ -6,7 +6,7 @@ from app.bazi_engine.versions import (
 
 
 def test_current_calculation_version_is_engine_v2():
-    assert CURRENT_CALCULATION_VERSION == CalculationVersion.ENGINE_V2_1
+    assert CURRENT_CALCULATION_VERSION == CalculationVersion.ENGINE_V2_2
 
 
 def test_supported_calculation_versions_are_explicit():

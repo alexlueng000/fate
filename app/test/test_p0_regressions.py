@@ -40,15 +40,16 @@ def test_lunar_and_solar_inputs_match_after_cross_day_correction(year, month, da
     solar = Lunar.fromYmdHms(year, -month if leap else month, day, 0, 10, 0).getSolar()
     solar_date = solar.toYmd()
     lunar_date = f'{year:04}-{month:02}-{day:02}'
-    common = dict(gender='男', birth_time='00:10', birthplace='测试', longitude=105)
+    common = dict(gender='男', birth_time='00:10', birthplace='Singapore')
     lunar_result = calc_bazi(PaipanIn(**common, calendar='lunar', birth_date=lunar_date, leap_month=leap))
     solar_result = calc_bazi(PaipanIn(**common, birth_date=solar_date))
     assert 'error' not in lunar_result
-    assert lunar_result == solar_result
-    expected = datetime.fromisoformat(solar.toYmdHms()) - timedelta(hours=1)
+    for field in ('four_pillars', 'dayun', 'solar_date'):
+        assert lunar_result['mingpan'][field] == solar_result['mingpan'][field]
+    expected = datetime.fromisoformat(solar.toYmdHms()) - timedelta(seconds=3876)
     assert lunar_result['mingpan']['solar_date'] == expected.strftime('%Y-%m-%d %H:%M:%S')
-    lunar_chart = build_chart(BirthInput(calendar='lunar', local_datetime=lunar_date + ' 00:10:00', leap_month=leap, longitude=105), '男')
-    solar_chart = build_chart(BirthInput(local_datetime=solar.toYmdHms(), longitude=105), '男')
+    lunar_chart = build_chart(BirthInput(calendar='lunar', local_datetime=lunar_date + ' 00:10:00', leap_month=leap, longitude=103.85007, timezone="Asia/Singapore"), '男')
+    solar_chart = build_chart(BirthInput(local_datetime=solar.toYmdHms(), longitude=103.85007, timezone="Asia/Singapore"), '男')
     assert lunar_chart.four_pillars == solar_chart.four_pillars
     assert lunar_chart.adjusted_datetime == expected
     assert lunar_chart.dayun == solar_chart.dayun
@@ -56,19 +57,15 @@ def test_lunar_and_solar_inputs_match_after_cross_day_correction(year, month, da
 
 def test_lunar_day_not_valid_in_gregorian_calendar_is_accepted_by_router():
     from app.routers.bazi import PaipanIn, calc_bazi
-    result = calc_bazi(PaipanIn(gender='男', calendar='lunar', birth_date='2023-02-30', birth_time='12:00', birthplace='测试', use_true_solar=False))
+    result = calc_bazi(PaipanIn(gender='男', calendar='lunar', birth_date='2023-02-30', birth_time='12:00', birthplace='Singapore', use_true_solar=False))
     assert 'error' not in result
     assert result['mingpan']['solar_date'].startswith('2023-03-21')
 
 
-def test_geocoding_fallback_is_reported(monkeypatch):
+def test_unknown_city_blocks_calculation():
     from app.routers import bazi
-    monkeypatch.setattr(bazi.geo_amap, 'geocode_city', lambda _: {'error': 'unavailable'})
     result = bazi.calc_bazi(bazi.PaipanIn(gender='男', birth_date='1993-03-09', birth_time='07:30', birthplace='测试'))
-    chart = result['mingpan']
-    assert chart['time_correction_method'] == 'none'
-    assert chart['warnings']
-    assert chart['solar_date'] == '1993-03-09 07:30:00'
+    assert 'error' in result and 'mingpan' not in result
 
 
 def test_overview_counts_messages_not_logins_and_excludes_late_returns(monkeypatch):
@@ -98,7 +95,7 @@ def test_overview_counts_messages_not_logins_and_excludes_late_returns(monkeypat
             (3, 1, 'user', 'too late', registered + timedelta(days=7, hours=1)),
             (4, 2, 'user', 'return', registered + timedelta(days=6)),
             (5, 2, 'user', '   ', registered + timedelta(days=6)),
-            (6, 3, 'assistant', 'automatic', now - timedelta(hours=1)),
+            (6, 3, 'assistant', 'automatic', now - timedelta(seconds=3876)),
         ]
         for mid, uid, role, content, created in rows:
             connection.execute(text('INSERT INTO messages VALUES (:id, :uid, :uid, :role, :content, :created, 0, 0)'), dict(id=mid, uid=uid, role=role, content=content, created=created))

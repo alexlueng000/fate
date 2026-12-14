@@ -55,6 +55,8 @@ python-dotenv>=1.0.0
 # Chinese Calendar / Bazi
 # -----------------------------
 lunar_python==1.4.8
+geonamescache==3.0.2
+tzdata==2026.6
 
 # -----------------------------
 # Machine Learning / Embeddings

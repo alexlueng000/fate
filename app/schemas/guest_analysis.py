@@ -9,6 +9,10 @@ from pydantic import BaseModel, Field, field_validator
 class GuestAnalysisStartRequest(BaseModel):
     guest_session_id: str = Field(..., min_length=8, max_length=64)
     display_name: Optional[str] = Field(None, max_length=64)
+    city_id: int | None = None
+    fold: Literal[0, 1] | None = None
+    use_true_solar: bool = True
+    leap_month: bool = False
     gender: Literal["male", "female"]
     calendar_type: Literal["solar", "lunar"] = "solar"
     birth_date: date

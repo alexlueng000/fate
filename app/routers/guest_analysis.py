@@ -106,6 +106,19 @@ def start_guest_analysis(
 ):
     _ensure_guest_quota(db, data.guest_session_id)
 
+    bazi_result = ProfileService._calculate_bazi_chart(
+        gender=data.gender,
+        calendar_type=data.calendar_type,
+        birth_date=data.birth_date,
+        birth_time=data.birth_time,
+        birth_location=data.birth_location,
+        city_id=data.city_id, fold=data.fold,
+        use_true_solar=data.use_true_solar, leap_month=data.leap_month,
+    )
+    if bazi_result.get("error"):
+        raise HTTPException(status_code=400, detail=bazi_result["error"])
+    context = bazi_result["mingpan"]["birth_context"]
+
     now = datetime.utcnow()
     analysis = GuestAnalysis(
         public_id=str(uuid.uuid4()),
@@ -117,9 +130,10 @@ def start_guest_analysis(
         birth_date=data.birth_date,
         birth_time=data.birth_time,
         birth_location=data.birth_location,
-        birth_longitude=data.birth_longitude,
-        birth_latitude=data.birth_latitude,
-        timezone=data.timezone,
+        birth_longitude=context["longitude"],
+        birth_latitude=context["latitude"],
+        timezone=context["timezone"],
+        bazi_result=bazi_result,
         prompt_version=GUEST_ANALYSIS_PROMPT_VERSION,
         request_ip=_client_ip(request),
         user_agent=(request.headers.get("user-agent") or "")[:512] or None,
@@ -128,26 +142,6 @@ def start_guest_analysis(
     db.add(analysis)
     db.commit()
     db.refresh(analysis)
-
-    bazi_result = ProfileService._calculate_bazi_chart(
-        gender=data.gender,
-        calendar_type=data.calendar_type,
-        birth_date=data.birth_date,
-        birth_time=data.birth_time,
-        birth_location=data.birth_location,
-        birth_longitude=data.birth_longitude,
-        birth_latitude=data.birth_latitude,
-    )
-    if bazi_result.get("error"):
-        analysis.status = "failed"
-        analysis.error_message = str(bazi_result.get("error"))
-        analysis.bazi_result = bazi_result
-        db.commit()
-        db.refresh(analysis)
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=analysis.error_message)
-
-    analysis.bazi_result = bazi_result
-    db.commit()
 
     try:
         set_caller("guest_analysis_start")

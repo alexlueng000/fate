@@ -7,6 +7,10 @@ from pydantic import BaseModel, Field, field_validator
 
 class ProfileCreateRequest(BaseModel):
     """创建用户档案请求"""
+    city_id: int | None = None
+    fold: Literal[0, 1] | None = None
+    use_true_solar: bool = True
+    leap_month: bool = False
     gender: Literal["male", "female"] = Field(..., description="性别")
     calendar_type: Literal["solar", "lunar"] = Field(default="solar", description="历法类型")
     birth_date: date = Field(..., description="出生日期 YYYY-MM-DD")
@@ -26,6 +30,10 @@ class ProfileCreateRequest(BaseModel):
 
 class ProfileUpdateRequest(BaseModel):
     """更新用户档案请求（所有字段可选）"""
+    city_id: int | None = None
+    fold: Literal[0, 1] | None = None
+    use_true_solar: bool = True
+    leap_month: bool = False
     gender: Optional[Literal["male", "female"]] = None
     calendar_type: Optional[Literal["solar", "lunar"]] = None
     birth_date: Optional[date] = None

@@ -1,6 +1,6 @@
 import re
 import json
-from datetime import datetime, timedelta
+from datetime import datetime
 from zoneinfo import ZoneInfo
 from typing import Any, Dict, Literal, Optional, List
 
@@ -16,7 +16,9 @@ from ..deps import get_current_user_or_401
 from ..schemas_old import BaziComputeRequest, BaziComputeResponse
 from ..services.bazi import compute_bazi_demo, bazi_fingerprint
 from .. import models
-from ..utils import geo_amap
+from app.bazi_engine.cities import resolve_city, search_cities
+from app.bazi_engine.calendar import adjust_birth_time, term_time
+from app.bazi_engine.schemas import BirthInput, CalculationOptions
 from app.models.chat import Conversation, Message
 from app.models.profile import UserProfile
 from app.bazi_engine.enrichment import enrich_chart
@@ -55,37 +57,9 @@ ELEMENT_CN = {
 #========================================
 
 
-# 地名 -> 经纬度
-
-class SolarIn(BaseModel):
-    birth_date: str   # "YYYY-MM-DD HH:MM:SS"
-    longitude: float  # 经度（东经为正，西经为负）
-
-
-def calc_true_solar(body: SolarIn):
-    try:
-        # 解析输入时间
-        dt = datetime.strptime(body.birth_date, "%Y-%m-%d %H:%M:%S")
-        
-        # 标准子午线经度（中国默认120°E）
-        ref_longitude = 120.0
-
-        # 每1度 = 4分钟
-        delta_minutes = (body.longitude - ref_longitude) * 4
-        dt_true = dt + timedelta(minutes=delta_minutes)
-
-        return {
-            "input_time": dt.strftime("%Y-%m-%d %H:%M:%S"),
-            "longitude": body.longitude,
-            "true_solar_time": dt_true.strftime("%Y-%m-%d %H:%M:%S")
-        }
-    except Exception as e:
-        return {"error": str(e)}
-
-
-class PaipanIn(BaseModel):
-    gender: str              # "男" 或 "女"
-    birthday_adjusted: str   # "YYYY-MM-DD HH:MM:SS" 通过经纬度算出来的真太阳时
+@router.get("/cities")
+def cities(q: str = ""):
+    return search_cities(q.strip()[:100])
 
 
 def _split_ganzhi_to_list(gz: str) -> List[str]:
@@ -276,94 +250,59 @@ def get_today_reminder(
 
 class PaipanIn(BaseModel):
     gender: Gender                         # "男" / "女"
-    calendar: Calendar = "gregorian"       # 前端下拉：公历/农历（暂未用到农历换算时可先保留）
+    calendar: Calendar = "gregorian"
     birth_date: str = Field(..., description="YYYY-MM-DD")
-    birth_time: str = Field(..., description="HH:MM")  # 24小时制
+    birth_time: str = Field(..., pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$", description="HH:MM")  # 24小时制
     birthplace: str = Field(..., description="城市名称，如：广东阳春")
+    city_id: int | None = None
+    fold: Literal[0, 1] | None = None
     use_true_solar: bool = True  # 兼容字段名：当前只做经度修正，不含均时差
     leap_month: bool = False
 
-    # 可选直传（若前端已拿到经纬度，可跳过地名解析）
-    lat: Optional[float] = Field(default=None, ge=-90, le=90)
-    lng: Optional[float] = Field(default=None, ge=-180, le=180)
-    # 可选：若你支持自带经度修正，允许直接传经度
-    longitude: Optional[float] = Field(default=None, ge=-180, le=180)
 
-def compose_local_dt_str(date_str: str, time_str: str) -> str:
-    """把 YYYY-MM-DD + HH:MM -> 'YYYY-MM-DD HH:MM:SS'"""
-    # 统一补秒，避免解析问题
-    return f"{date_str.strip()} {time_str.strip()}:00"
-
-def to_birthday_adjusted(inb: PaipanIn, metadata: Optional[dict] = None) -> str:
-    """
-    计算 birthday_adjusted（真太阳时 or 本地时）
-    返回格式：'YYYY-MM-DD HH:MM:SS'
-    """
-    if metadata is not None:
-        metadata.update(time_correction_method="none", warnings=[])
-    # 1) 本地时
-    if inb.leap_month and inb.calendar != "lunar":
-        raise ValueError("闰月选项仅适用于农历")
-    if inb.calendar == "lunar":
-        year, month, day = map(int, inb.birth_date.split("-"))
-        hour, minute = map(int, inb.birth_time.split(":"))
-        solar = Lunar.fromYmdHms(
-            year, -month if inb.leap_month else month, day, hour, minute, 0,
-        ).getSolar()
-        local_dt = solar.toYmdHms()
+def calculate_times(body: PaipanIn):
+    city = resolve_city(body.birthplace, body.city_id)
+    if body.leap_month and body.calendar != "lunar":
+        raise ValueError("只有農曆可選閏月。")
+    year, month, day = map(int, body.birth_date.split("-"))
+    hour, minute = map(int, body.birth_time.split(":"))
+    if body.calendar == "lunar":
+        lunar = Lunar.fromYmdHms(year, -month if body.leap_month else month, day, hour, minute, 0)
+        local = datetime.fromisoformat(lunar.getSolar().toYmdHms())
     else:
-        local_dt = compose_local_dt_str(inb.birth_date, inb.birth_time)
-
-    if not inb.use_true_solar:
-        return local_dt
-
-    # 2) 经度来源：优先 longitude，再 lng，再地名解析
-    longitude = None
-    if inb.longitude is not None:
-        longitude = inb.longitude
-    elif inb.lng is not None:
-        longitude = inb.lng
-    else:
-        geo = geo_amap.geocode_city(inb.birthplace)
-        if "error" in geo:
-            if metadata is not None:
-                metadata["warnings"].append("出生地解析失败，未应用经度修正，保留当地钟表时间")
-            return local_dt
-        longitude = geo["lng"]
-
-    # 3) 真太阳时换算（经度修正简化版）
-    ts = calc_true_solar(SolarIn(birth_date=local_dt, longitude=longitude))
-    if "true_solar_time" in ts:
-        if metadata is not None:
-            metadata["time_correction_method"] = "longitude_only"
-            metadata["warnings"].append("仅应用经度修正，未计入均时差")
-        return ts["true_solar_time"]
-    if metadata is not None:
-        metadata["warnings"].append("经度修正失败，保留当地钟表时间")
-    return local_dt
+        local = datetime(year, month, day, hour, minute)
+    birth = BirthInput(local_datetime=local, timezone=city["timezone"], fold=body.fold,
+                       longitude=city["longitude"], latitude=city["latitude"])
+    result = adjust_birth_time(birth, CalculationOptions(use_true_solar_time=body.use_true_solar))
+    adjusted = result.adjusted_datetime
+    branches = "子丑寅卯辰巳午未申酉戌亥"
+    before = branches[(local.hour + 1) // 2 % 12]
+    after = branches[(adjusted.hour + 1) // 2 % 12]
+    warnings = []
+    if adjusted.date() != local.date():
+        warnings.append("校正後跨日，請核對排盤日期。")
+    if before != after:
+        warnings.append(f"校正後由{before}時變為{after}時。")
+    metadata = {
+        "time_correction_method": "longitude_only" if body.use_true_solar else "none",
+        "warnings": warnings,
+        "birth_context": {
+            **city, "calendar": body.calendar, "leap_month": body.leap_month,
+            "birth_date": body.birth_date, "birth_time": body.birth_time, "fold": body.fold,
+            "local_time": local.isoformat(" "), "utc_time": result.instant.isoformat(),
+            "offset_seconds": result.offset_seconds, "dst_seconds": result.dst_seconds,
+            "correction_seconds": int((adjusted - local).total_seconds()),
+        },
+    }
+    return adjusted, term_time(result), metadata
 
 
 @router.post("/calc_paipan")
 def calc_bazi(body: PaipanIn):
-    """
-    入参 body 需要有:
-    - body.gender: '男' 或 '女'
-    - body.birthday_adjusted: 'YYYY-MM-DD HH:MM:SS'
-    返回:
-    {
-      "mingpan": {
-        "four_pillars": { "year": [...], "month": [...], "day": [...], "hour": [...] },
-        "dayun": [ {"age":..,"start_year":..,"pillar":[...]} ... ]
-      }
-    }
-    """
-    logger.info("calc_paipan_request", gender=body.gender, birth_date=body.birth_date, birthplace=body.birthplace)
     try:
-        # 1) 解析时间
-        time_metadata: dict = {}
-        birthday_adjusted = to_birthday_adjusted(body, time_metadata)
-        dt_obj = datetime.strptime(birthday_adjusted, "%Y-%m-%d %H:%M:%S")
-
+        dt_obj, reference, time_metadata = calculate_times(body)
+        birthday_adjusted = dt_obj.isoformat(" ")
+        terms = Solar.fromYmdHms(*reference.timetuple()[:6]).getLunar().getEightChar()
         # 转换函数始终返回公历时间；不得将校正后的时间再次按农历解释。
         solar = Solar.fromYmdHms(
             dt_obj.year, dt_obj.month, dt_obj.day,
@@ -377,15 +316,15 @@ def calc_bazi(body: PaipanIn):
         # - eightChar.getXxx() 返回的是八字干支（以立春为年界，以节气为月界）
         eight_char = lunar.getEightChar()
         four_pillars = {
-            "year":  _split_ganzhi_to_list(eight_char.getYear()),
-            "month": _split_ganzhi_to_list(eight_char.getMonth()),
+            "year":  _split_ganzhi_to_list(terms.getYear()),
+            "month": _split_ganzhi_to_list(terms.getMonth()),
             "day":   _split_ganzhi_to_list(eight_char.getDay()),
             "hour":  _split_ganzhi_to_list(eight_char.getTime()),
         }
 
         # 4) 大运（复用上面已获取的 eight_char）
         gender_code = 1 if str(body.gender).strip() == "男" else 0
-        yun = Yun(eight_char, gender_code)
+        yun = Yun(terms, gender_code)
 
         dayun_list = []
         for du in yun.getDaYun():
@@ -396,7 +335,7 @@ def calc_bazi(body: PaipanIn):
                 "pillar": pillar_list  # 若库返回异常或空，会是 []
             })
 
-        logger.info("calc_paipan_completed", gender=body.gender, four_pillars=four_pillars)
+        logger.info("calc_paipan_completed")
 
         # 5) 返回同结构（含真太阳时校正后的公历日期，供 AI 直接引用）
         return enrich_chart({
@@ -405,10 +344,12 @@ def calc_bazi(body: PaipanIn):
                 "four_pillars": four_pillars,
                 "dayun": dayun_list,
                 "solar_date": birthday_adjusted,  # 公历，经度修正不含均时差
-                "calculation_version": "legacy-1.1",
+                "calculation_version": "overseas-2.2",
                 **time_metadata,
             }
         })
-    except Exception as e:
-        logger.exception("calc_paipan_error", error=str(e))
-        return {"error": f"{type(e).__name__}: {e}"}
+    except ValueError as exc:
+        return {"error": str(exc)}
+    except Exception:
+        logger.error("calc_paipan_error")
+        return {"error": "無法排盤，請核對出生日期與時間。"}

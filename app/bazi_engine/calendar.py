@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from pydantic import Field
@@ -19,65 +19,60 @@ class TimeAdjustment(StrictModel):
     adjusted_datetime: datetime
     longitude_correction_minutes: float = 0.0
     equation_of_time_minutes: float = 0.0
-    standard_meridian: float | None = Field(default=None, ge=-180, le=180)
+    standard_meridian: float | None = None
+    instant: datetime
+    offset_seconds: int
+    dst_seconds: int
     warnings: list[CalculationWarning] = Field(default_factory=list)
 
 
+def resolve_local(birth: BirthInput) -> datetime:
+    zone = ZoneInfo(birth.timezone)
+    wall = birth.local_datetime
+    choices = {}
+    for fold in (0, 1):
+        local = wall.replace(tzinfo=zone, fold=fold)
+        back = local.astimezone(timezone.utc).astimezone(zone)
+        if back.replace(tzinfo=None) == wall and back.fold == fold:
+            choices[fold] = local
+    if not choices:
+        raise ValueError("出生地當日調整時鐘，這個時間不存在，請核對出生時間。")
+    if len(choices) == 2 and birth.fold is None:
+        raise ValueError("出生時間重複，請選擇時鐘回撥前（第一次）或回撥後（第二次）。")
+    return choices[birth.fold or 0] if len(choices) == 2 else choices[0]
+
+
 def standard_meridian_for_birth(birth: BirthInput) -> float:
-    """Return the timezone's non-DST standard meridian for the birth date."""
-
-    timezone = ZoneInfo(birth.timezone)
-    localized = birth.local_datetime.replace(tzinfo=timezone)
-    utc_offset = localized.utcoffset()
-    dst_offset = localized.dst()
-    if utc_offset is None:
-        raise ValueError(f"timezone has no UTC offset: {birth.timezone}")
-    standard_offset = utc_offset - (dst_offset or timedelta(0))
-    return standard_offset.total_seconds() / 3600 * 15
+    local = resolve_local(birth)
+    return (local.utcoffset() - (local.dst() or timedelta())).total_seconds() / 240
 
 
-def adjust_birth_time(
-    birth: BirthInput,
-    options: CalculationOptions,
-) -> TimeAdjustment:
-    """Apply the configured longitude correction without external lookups.
-
-    The existing production algorithm uses four minutes per longitude degree.
-    This function generalizes its reference meridian using the configured IANA
-    timezone while retaining exactly 120°E for Asia/Shanghai. Equation-of-time
-    correction is intentionally rejected until an independently verified
-    ephemeris implementation and boundary goldens are available.
-    """
-
+def adjust_birth_time(birth: BirthInput, options: CalculationOptions) -> TimeAdjustment:
+    """Use the actual UTC instant, including historical and seasonal offsets."""
     if options.equation_of_time:
-        raise NotImplementedError(
-            "equation_of_time requires a verified ephemeris implementation"
-        )
-
+        raise NotImplementedError("equation_of_time requires independently verified ephemeris")
+    local = resolve_local(birth)
+    instant = local.astimezone(timezone.utc)
+    offset = int(local.utcoffset().total_seconds())
+    dst = int((local.dst() or timedelta()).total_seconds())
+    result = TimeAdjustment(adjusted_datetime=birth.local_datetime, instant=instant,
+                            offset_seconds=offset, dst_seconds=dst)
     if not options.use_true_solar_time:
-        return TimeAdjustment(adjusted_datetime=birth.local_datetime)
-
-    standard_meridian = standard_meridian_for_birth(birth)
+        return result
+    result.standard_meridian = (offset - dst) / 240
     if birth.longitude is None:
-        return TimeAdjustment(
-            adjusted_datetime=birth.local_datetime,
-            standard_meridian=standard_meridian,
-            warnings=[
-                CalculationWarning(
-                    code="true_solar_time_not_applied",
-                    field="birth.longitude",
-                    message=(
-                        "True solar time was requested but longitude was missing; "
-                        "the original local time was retained."
-                    ),
-                )
-            ],
-        )
+        result.warnings.append(CalculationWarning(
+            code="true_solar_time_not_applied", field="birth.longitude",
+            message="Missing longitude. Local clock time retained.",
+        ))
+        return result
+    # Wrap the longitude at the date line relative to local standard time.
+    delta = (birth.longitude - result.standard_meridian + 180) % 360 - 180
+    result.longitude_correction_minutes = delta * 4
+    result.adjusted_datetime = birth.local_datetime + timedelta(seconds=round(delta * 240) - dst)
+    return result
 
-    correction_minutes = (birth.longitude - standard_meridian) * 4
-    adjusted = birth.local_datetime + timedelta(minutes=correction_minutes)
-    return TimeAdjustment(
-        adjusted_datetime=adjusted,
-        longitude_correction_minutes=correction_minutes,
-        standard_meridian=standard_meridian,
-    )
+
+def term_time(adjustment: TimeAdjustment) -> datetime:
+    """lunar-python expresses solar-term boundaries in UTC+08."""
+    return (adjustment.instant + timedelta(hours=8)).replace(tzinfo=None)

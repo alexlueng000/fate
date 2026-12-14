@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from importlib import metadata
 from typing import Any, Optional
 
-from .calendar import adjust_birth_time
+from .calendar import adjust_birth_time, term_time
 from .schemas import (
     BaziChart,
     BirthInput,
@@ -97,9 +97,11 @@ def build_chart(
     lunar = solar.getLunar()
 
     eight_char = lunar.getEightChar()
+    reference = term_time(adjustment)
+    terms = Solar.fromYmdHms(*reference.timetuple()[:6]).getLunar().getEightChar()
     four_pillars = FourPillars(
-        year=_pillar(eight_char.getYear(), "year pillar"),
-        month=_pillar(eight_char.getMonth(), "month pillar"),
+        year=_pillar(terms.getYear(), "year pillar"),
+        month=_pillar(terms.getMonth(), "month pillar"),
         day=_pillar(eight_char.getDay(), "day pillar"),
         hour=_pillar(eight_char.getTime(), "hour pillar"),
     )
@@ -107,7 +109,7 @@ def build_chart(
     gender_code = 1 if gender == "男" else 0
     dayun: list[DaYunPeriod] = []
     warnings = list(adjustment.warnings)
-    for item in Yun(eight_char, gender_code).getDaYun():
+    for item in Yun(terms, gender_code).getDaYun():
         ganzhi = str(item.getGanZhi() or "").strip().replace(" ", "")
         if not ganzhi:
             warnings.append(

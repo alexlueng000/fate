@@ -75,9 +75,12 @@ class ProfileService:
             birth_date=data.birth_date,
             birth_time=data.birth_time,
             birth_location=data.birth_location,
-            birth_longitude=data.birth_longitude,
-            birth_latitude=data.birth_latitude,
+            city_id=data.city_id, fold=data.fold,
+            use_true_solar=data.use_true_solar, leap_month=data.leap_month,
         )
+        if "error" in bazi_chart:
+            raise ValueError(bazi_chart["error"])
+        context = bazi_chart["mingpan"]["birth_context"]
 
         # 创建档案
         profile = UserProfile(
@@ -87,8 +90,8 @@ class ProfileService:
             birth_date=data.birth_date,
             birth_time=data.birth_time,
             birth_location=data.birth_location,
-            birth_longitude=data.birth_longitude,
-            birth_latitude=data.birth_latitude,
+            birth_longitude=context["longitude"],
+            birth_latitude=context["latitude"],
             bazi_chart=bazi_chart,
         )
 
@@ -125,30 +128,29 @@ class ProfileService:
         if not profile:
             raise ValueError("用户没有档案，请先创建")
 
-        # 记录是否有关键字段变更（需要重算命盘）
-        needs_recalculation = False
-
-        # 更新字段
-        update_data = data.model_dump(exclude_unset=True)
-        for field, value in update_data.items():
-            if value is not None:
+        chart = (profile.bazi_chart or {}).get("mingpan", {})
+        context = chart.get("birth_context", {})
+        settings = dict(city_id=context.get("city_id"), fold=context.get("fold"),
+                        leap_month=context.get("leap_month", False),
+                        use_true_solar=chart.get("time_correction_method") != "none")
+        updates = data.model_dump(exclude_unset=True)
+        if updates.get("birth_location", profile.birth_location) != profile.birth_location:
+            settings.update(city_id=None, fold=None)
+        options = {k: updates.pop(k) for k in settings if k in updates}
+        changes = {k: v for k, v in updates.items() if v is not None and
+                   k not in ("birth_latitude", "birth_longitude") and getattr(profile, k) != v}
+        if changes or any(settings[k] != v for k, v in options.items()):
+            settings.update(options)
+            fields = {k: changes.get(k, getattr(profile, k)) for k in
+                      ("gender", "calendar_type", "birth_date", "birth_time", "birth_location")}
+            bazi_chart = ProfileService._calculate_bazi_chart(**fields, **settings)
+            if "error" in bazi_chart:
+                raise ValueError(bazi_chart["error"])
+            for field, value in changes.items():
                 setattr(profile, field, value)
-                # 关键字段变更需要重算
-                if field in ["gender", "calendar_type", "birth_date", "birth_time",
-                             "birth_location", "birth_longitude", "birth_latitude"]:
-                    needs_recalculation = True
-
-        # 如果关键字段变更，重新计算命盘并作废旧的 AI 命理报告
-        if needs_recalculation:
-            bazi_chart = ProfileService._calculate_bazi_chart(
-                gender=profile.gender,
-                calendar_type=profile.calendar_type,
-                birth_date=profile.birth_date,
-                birth_time=profile.birth_time,
-                birth_location=profile.birth_location,
-                birth_longitude=profile.birth_longitude,
-                birth_latitude=profile.birth_latitude,
-            )
+            context = bazi_chart["mingpan"]["birth_context"]
+            profile.birth_longitude = context["longitude"]
+            profile.birth_latitude = context["latitude"]
             profile.bazi_chart = bazi_chart
             profile.ai_report = None
 
@@ -183,60 +185,16 @@ class ProfileService:
         birth_date: date,
         birth_time: time,
         birth_location: str,
-        birth_longitude: Optional[float] = None,
-        birth_latitude: Optional[float] = None,
+        city_id: int | None = None,
+        fold: int | None = None,
+        use_true_solar: bool = True,
+        leap_month: bool = False,
     ) -> dict:
-        """
-        计算八字命盘
-
-        Args:
-            gender: 性别 (male/female)
-            calendar_type: 历法类型 (solar/lunar)
-            birth_date: 出生日期
-            birth_time: 出生时间
-            birth_location: 出生地点
-            birth_longitude: 经度
-            birth_latitude: 纬度
-
-        Returns:
-            命盘数据字典
-        """
-        try:
-            # 转换性别格式：male -> 男, female -> 女
-            gender_cn = "男" if gender == "male" else "女"
-
-            # 转换历法格式：solar -> gregorian, lunar -> lunar
-            calendar = "gregorian" if calendar_type == "solar" else "lunar"
-
-            # 构造排盘请求
-            paipan_request = PaipanIn(
-                gender=gender_cn,
-                calendar=calendar,
-                birth_date=birth_date.strftime("%Y-%m-%d"),
-                birth_time=birth_time.strftime("%H:%M"),
-                birthplace=birth_location,
-                use_true_solar=True,  # 启用真太阳时
-                lng=birth_longitude,
-                lat=birth_latitude,
-            )
-
-            # 调用排盘函数
-            result = calc_bazi(paipan_request)
-
-            # 检查是否有错误
-            if "error" in result:
-                return {
-                    "error": result["error"],
-                    "status": "failed",
-                    "message": localized_message("api_28669994a906d8")
-                }
-
-            return result
-
-        except Exception as e:
-            # 如果计算失败，返回错误信息
-            return {
-                "error": str(e),
-                "status": "failed",
-                "message": localized_message("api_28669994a906d8")
-            }
+        return calc_bazi(PaipanIn(
+            gender="男" if gender == "male" else "女",
+            calendar="gregorian" if calendar_type == "solar" else "lunar",
+            birth_date=birth_date.strftime("%Y-%m-%d"),
+            birth_time=birth_time.strftime("%H:%M"),
+            birthplace=birth_location, city_id=city_id, fold=fold,
+            use_true_solar=use_true_solar, leap_month=leap_month,
+        ))
