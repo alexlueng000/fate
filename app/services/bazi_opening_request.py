@@ -36,6 +36,21 @@ def _chart(payload):
 
 
 def _source(db, user_id, req, *, lock=False):
+    if getattr(req, "standalone", None) is not None:
+        from app.routers.bazi import calc_bazi
+        from app.schemas.paipan import chart_digest
+
+        if req.guest_analysis_public_id or req.paipan or req.personal_report or req.task_context:
+            raise HTTPException(400, "请只选择一个解读来源。")
+        result = calc_bazi(req.standalone.inputs)
+        if result.get("error"):
+            raise HTTPException(400, result["error"])
+        chart = _chart(result)
+        if chart_digest(chart) != req.standalone.digest:
+            raise HTTPException(409, "排盘结果已变化，请返回重新排盘。")
+        source = {"standalone": True, "paipan": chart, "task_context": None}
+        return _digest(source), {**source, "kb_index_dir": req.kb_index_dir, "kb_topk": req.kb_topk}, None
+
     query = select(UserProfile).where(UserProfile.user_id == user_id)
     if lock:
         query = query.with_for_update().execution_options(populate_existing=True)

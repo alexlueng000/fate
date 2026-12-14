@@ -147,12 +147,21 @@ class UserProfile(Base):
         )
 
     @property
+    def input_birth_date(self) -> str:
+        from app.schemas.paipan import original_date
+        return original_date(self.bazi_chart, self.birth_date)
+
+    @property
     def birth_datetime_str(self) -> str:
         """返回格式化的出生日期时间字符串，用于前端显示"""
-        return f"{self.birth_date.strftime('%Y-%m-%d')} {self.birth_time.strftime('%H:%M')}"
+        return f"{self.input_birth_date} {self.birth_time.strftime('%H:%M')}"
 
     @property
     def display_info(self) -> str:
         """返回简短的档案信息，用于聊天页顶部显示"""
         gender_cn = "男" if self.gender == "male" else "女"
-        return f"{gender_cn}｜{self.birth_date.strftime('%Y-%m-%d')} {self.birth_time.strftime('%H:%M')}｜{self.birth_location}"
+        calendar = ""
+        if self.calendar_type == "lunar":
+            context = (self.bazi_chart or {}).get("mingpan", {}).get("birth_context", {})
+            calendar = "农历闰月 " if context.get("leap_month") else "农历 "
+        return f"{gender_cn}｜{calendar}{self.input_birth_date} {self.birth_time.strftime('%H:%M')}｜{self.birth_location}"

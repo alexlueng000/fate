@@ -17,7 +17,7 @@ from .schemas import (
     FourPillars,
     Pillar,
 )
-from .versions import CURRENT_CALCULATION_VERSION
+from .versions import CURRENT_CALCULATION_VERSION, CalculationVersion
 
 
 def _load_lunar_python():
@@ -144,7 +144,7 @@ def build_chart(
         dayun=dayun,
         warnings=warnings,
         metadata=CalculationMetadata(
-            version=CURRENT_CALCULATION_VERSION,
+            version=CalculationVersion.ENGINE_V2_3 if calculation_options.equation_of_time else CURRENT_CALCULATION_VERSION,
             provider=_provider_version(),
             calculated_at=run_time,
             source="engine",

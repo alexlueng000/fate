@@ -255,7 +255,7 @@ def me(current_user: User = Depends(get_current_user), db: Session = Depends(get
         user_data.profile_brief = {
             "id": profile.id,
             "gender": profile.gender,
-            "birth_date": profile.birth_date.isoformat(),
+            "birth_date": profile.input_birth_date,
             "birth_time": profile.birth_time.isoformat(),
             "birth_location": profile.birth_location,
             "display_info": profile.display_info,

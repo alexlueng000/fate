@@ -8,6 +8,7 @@ class CalculationVersion(str, Enum):
 
     LEGACY_V1 = "legacy-1"
     ENGINE_V2 = "bazi-engine-2.0"
+    ENGINE_V2_3 = "bazi-engine-2.3"
     ENGINE_V2_2 = "bazi-engine-2.2"
     ENGINE_V2_1 = "bazi-engine-2.1"
 

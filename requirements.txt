@@ -56,6 +56,8 @@ python-dotenv>=1.0.0
 # -----------------------------
 lunar_python==1.4.8
 geonamescache==3.0.2
+Babel==2.19.0
+opencc-python-reimplemented==0.1.7
 tzdata==2026.6
 
 # -----------------------------

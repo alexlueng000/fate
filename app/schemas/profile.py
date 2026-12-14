@@ -1,5 +1,6 @@
 # app/schemas/profile.py
-from datetime import date, datetime, time
+from datetime import datetime, time
+from .paipan import BirthDate
 from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator
@@ -10,10 +11,11 @@ class ProfileCreateRequest(BaseModel):
     city_id: int | None = None
     fold: Literal[0, 1] | None = None
     use_true_solar: bool = True
+    equation_of_time: bool = False
     leap_month: bool = False
     gender: Literal["male", "female"] = Field(..., description="性别")
     calendar_type: Literal["solar", "lunar"] = Field(default="solar", description="历法类型")
-    birth_date: date = Field(..., description="出生日期 YYYY-MM-DD")
+    birth_date: BirthDate = Field(..., description="出生日期 YYYY-MM-DD")
     birth_time: time = Field(..., description="出生时间 HH:MM:SS")
     birth_location: str = Field(..., min_length=1, max_length=100, description="出生地点（城市名称）")
     birth_longitude: Optional[float] = Field(None, ge=-180, le=180, description="出生地经度")
@@ -33,10 +35,11 @@ class ProfileUpdateRequest(BaseModel):
     city_id: int | None = None
     fold: Literal[0, 1] | None = None
     use_true_solar: bool = True
+    equation_of_time: bool = False
     leap_month: bool = False
     gender: Optional[Literal["male", "female"]] = None
     calendar_type: Optional[Literal["solar", "lunar"]] = None
-    birth_date: Optional[date] = None
+    birth_date: Optional[BirthDate] = None
     birth_time: Optional[time] = None
     birth_location: Optional[str] = Field(None, min_length=1, max_length=100)
     birth_longitude: Optional[float] = Field(None, ge=-180, le=180)
@@ -49,7 +52,7 @@ class ProfileResponse(BaseModel):
     user_id: int
     gender: str
     calendar_type: str
-    birth_date: date
+    birth_date: BirthDate
     birth_time: time
     birth_location: str
     birth_longitude: Optional[float]
@@ -78,7 +81,7 @@ class ProfileBriefResponse(BaseModel):
     """用户档案简要信息（用于聊天页顶部显示）"""
     id: int
     gender: str
-    birth_date: date
+    birth_date: BirthDate
     birth_time: time
     birth_location: str
     display_info: str

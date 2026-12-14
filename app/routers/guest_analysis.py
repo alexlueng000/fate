@@ -5,6 +5,7 @@ import json
 import re
 import uuid
 from datetime import datetime, timedelta
+from app.schemas.paipan import original_date
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -53,7 +54,7 @@ def _build_analysis_messages(analysis: GuestAnalysis, bazi_result: Dict[str, Any
         "display_name": analysis.display_name,
         "gender": analysis.gender,
         "calendar_type": analysis.calendar_type,
-        "birth_date": analysis.birth_date.isoformat(),
+        "birth_date": original_date(bazi_result, analysis.birth_date),
         "birth_time": analysis.birth_time.strftime("%H:%M:%S"),
         "birth_location": analysis.birth_location,
         "timezone": analysis.timezone,
@@ -113,7 +114,7 @@ def start_guest_analysis(
         birth_time=data.birth_time,
         birth_location=data.birth_location,
         city_id=data.city_id, fold=data.fold,
-        use_true_solar=data.use_true_solar, leap_month=data.leap_month,
+        use_true_solar=data.use_true_solar, equation_of_time=data.equation_of_time, leap_month=data.leap_month,
     )
     if bazi_result.get("error"):
         raise HTTPException(status_code=400, detail=bazi_result["error"])
@@ -127,7 +128,7 @@ def start_guest_analysis(
         display_name=data.display_name,
         gender=data.gender,
         calendar_type=data.calendar_type,
-        birth_date=data.birth_date,
+        birth_date=datetime.fromisoformat(context["local_time"]).date(),
         birth_time=data.birth_time,
         birth_location=data.birth_location,
         birth_longitude=context["longitude"],

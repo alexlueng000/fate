@@ -156,7 +156,7 @@ class EmbeddingBackend:
         return np.asarray(X.todense(), dtype=np.float32)
 
 # ====== 索引保存/读取 ======
-def save_index(index_dir: str, chunks: List[str], embs: np.ndarray, meta: dict, sources: List[Dict], tfidf_vec: Optional[TfidfVectorizer] = None):
+def save_index(index_dir: str, chunks: List[str], embs: np.ndarray, meta: dict, sources: List[Dict], tfidf_vec: Optional["TfidfVectorizer"] = None):
     os.makedirs(index_dir, exist_ok=True)
     with open(os.path.join(index_dir, "chunks.json"), "w", encoding="utf-8") as f:
         json.dump({"chunks": chunks, "sources": sources}, f, ensure_ascii=False)

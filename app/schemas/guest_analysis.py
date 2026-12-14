@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from datetime import date, datetime, time
+from datetime import datetime, time
+from .paipan import BirthDate, original_date
 from typing import Any, Dict, Literal, Optional
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class GuestAnalysisStartRequest(BaseModel):
@@ -12,10 +13,11 @@ class GuestAnalysisStartRequest(BaseModel):
     city_id: int | None = None
     fold: Literal[0, 1] | None = None
     use_true_solar: bool = True
+    equation_of_time: bool = False
     leap_month: bool = False
     gender: Literal["male", "female"]
     calendar_type: Literal["solar", "lunar"] = "solar"
-    birth_date: date
+    birth_date: BirthDate
     birth_time: time
     birth_location: str = Field(..., min_length=1, max_length=100)
     birth_longitude: Optional[float] = Field(None, ge=-180, le=180)
@@ -48,7 +50,7 @@ class GuestAnalysisResponse(BaseModel):
     display_name: Optional[str]
     gender: str
     calendar_type: str
-    birth_date: date
+    birth_date: BirthDate
     birth_time: time
     birth_location: str
     birth_longitude: Optional[float]
@@ -62,6 +64,11 @@ class GuestAnalysisResponse(BaseModel):
     expires_at: Optional[datetime]
     created_at: datetime
     updated_at: datetime
+
+    @model_validator(mode="after")
+    def restore_input_date(self):
+        self.birth_date = original_date(self.bazi_result, self.birth_date)
+        return self
 
     class Config:
         from_attributes = True

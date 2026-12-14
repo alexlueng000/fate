@@ -276,3 +276,83 @@ def test_http_lookup_retry_replay_and_missing_table_never_generate_unprotected(o
         assert client.post('/chat/start/status', json={}).status_code == 503
         assert client.get(f'/chat/conversations/{cid}/opening').status_code == 503
     assert len(calls) == 1 and stats(openings) == (1, 2)
+
+
+def test_standalone_is_independent_and_replays_saved_snapshot(openings):
+    from app.routers.bazi import PaipanIn, preview_chart
+    inputs = PaipanIn(gender='女', birth_date='1995-02-30', calendar='lunar',
+                      birth_time='12:00', birthplace='New York')
+    preview = preview_chart(inputs)
+    req = ChatStartReq(standalone={'inputs': inputs, 'digest': preview['chart_digest']})
+    with openings() as db:
+        expected = preview['mingpan']
+        assert opening_status(db, 1, req)['paipan'] == expected
+        slot = reserve_opening(db, 1, req)
+        assert slot['profile_id'] is None
+        assert slot['payload']['paipan'] == expected
+        assert reserve_opening(db, 1, req)['state'] == 'pending'
+        mid = finish(db, slot['reservation'])
+        profile = db.get(UserProfile, 1)
+        assert profile.ai_report is None and profile.bazi_chart == {'mingpan': CHART}
+        profile.bazi_chart = {'mingpan': {**CHART, 'gender': '女'}}
+        db.commit()
+        saved = opening_status(db, 1, conversation_id=slot['conversation_id'])
+        assert saved['paipan'] == expected
+        assert saved['message_id'] == mid
+        assert reserve_opening(db, 1, req)['state'] == 'succeeded'
+    assert stats(openings) == (1, 2)
+
+
+def test_mismatched_preview_never_reserves_or_uses_profile(openings):
+    req = ChatStartReq(standalone={'inputs': dict(gender='男', birth_date='2000-01-01',
+        birth_time='01:00', birthplace='Taipei'), 'digest': '0' * 64})
+    with openings() as db:
+        for fn in (opening_status, reserve_opening):
+            with pytest.raises(HTTPException) as exc:
+                fn(db, 1, req)
+            assert exc.value.status_code == 409
+        assert db.scalar(select(func.count()).select_from(BaziOpeningRequest)) == 0
+    assert stats(openings) == (0, 0)
+
+
+def test_standalone_http_uses_preview_without_a_profile(openings, monkeypatch):
+    from app.routers import bazi, chat
+    from app.chat import service
+    from app.db import get_db, get_db_tx
+    from app.deps import get_current_user_optional
+
+    app = FastAPI()
+    app.include_router(bazi.router)
+    app.include_router(chat.router)
+
+    def dependency():
+        with openings() as db:
+            yield db
+
+    for dep in (get_db, get_db_tx):
+        app.dependency_overrides[dep] = dependency
+    app.dependency_overrides[get_current_user_optional] = lambda: SimpleNamespace(id=1)
+    with openings() as db:
+        db.delete(db.get(UserProfile, 1))
+        db.commit()
+    calls = []
+
+    def provider(chart, *args, **kwargs):
+        calls.append(chart)
+        assert kwargs['profile_id'] is None
+        reservation = kwargs['turn_reservation']
+        finish(kwargs['db'], reservation)
+        return f"bazi_conv_{reservation['conversation_id']}", PERSONAL_ANSWER
+
+    monkeypatch.setattr(service, 'start_chat', provider)
+    inputs = dict(gender='女', birth_date='2023-02-01', birthplace='Taipei',
+                  calendar='lunar', leap_month=True, birth_time='12:00')
+    with TestClient(app) as client:
+        preview = client.post('/bazi/calc_paipan', json=inputs).json()
+        req = {'standalone': {'inputs': inputs, 'digest': preview['chart_digest']}}
+        assert client.post('/chat/start/status', json=req).json()['paipan'] == preview['mingpan']
+        assert client.post('/chat/start', json=req).status_code == 200
+        assert client.post('/chat/start/status', json=req).json()['state'] == 'succeeded'
+        assert client.post('/chat/start', json=req).status_code == 200
+    assert calls == [preview['mingpan']]
+    assert stats(openings) == (1, 2)

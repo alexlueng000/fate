@@ -1,5 +1,6 @@
 from __future__ import annotations
 from datetime import datetime
+from .paipan import StandaloneChart
 from pydantic import BaseModel, Field
 from typing import Literal, Optional, List, Dict, Any
 
@@ -56,6 +57,7 @@ class PaipanPayload(BaseModel):
     solar_date: Optional[str] = Field(None, description="排盘使用的公历日期时间（可能仅经度修正，不含均时差），YYYY-MM-DD HH:MM:SS")
 
 class ChatStartReq(BaseModel):
+    standalone: StandaloneChart | None = None
     personal_report: bool = False
     paipan: Optional[PaipanPayload] = None
     guest_analysis_public_id: Optional[str] = None

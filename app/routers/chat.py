@@ -50,8 +50,10 @@ def chat_start(
     - 已登录用户必须先建档，从档案读取命盘数据
     """
     user_id = current_user.id if current_user else None
+    if req.standalone and not user_id:
+        raise HTTPException(401, '请先登录')
     if req.personal_report:
-        if not user_id or req.guest_analysis_public_id or req.task_context:
+        if not user_id or req.guest_analysis_public_id or req.task_context or req.standalone:
             raise HTTPException(400, '个人报告需要登录，并使用当前个人档案。')
         from app.services.personal_report_request import generate_report
         result = generate_report(db, user_id, request)

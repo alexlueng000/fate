@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from math import atan2, cos, degrees, radians, sin
 from zoneinfo import ZoneInfo
 
 from pydantic import Field
@@ -47,10 +48,27 @@ def standard_meridian_for_birth(birth: BirthInput) -> float:
     return (local.utcoffset() - (local.dst() or timedelta())).total_seconds() / 240
 
 
+def equation_seconds(instant: datetime) -> int:
+    """Apparent minus mean solar time, rounded to the nearest second.
+
+    US Naval Observatory approximation https://aa.usno.navy.mil/faq/sun_approx
+    Use the physical instant, never the longitude-adjusted wall clock.
+    """
+    if instant.tzinfo is None or not 1800 <= instant.astimezone(timezone.utc).year <= 2199:
+        raise ValueError("真太陽時目前支援 1800 至 2199 年（UTC）。")
+    days = (instant - datetime(2000, 1, 1, 12, tzinfo=timezone.utc)).total_seconds() / 86400
+    anomaly = radians((357.529 + 0.98560028 * days) % 360)
+    mean = (280.459 + 0.98564736 * days) % 360
+    apparent = radians(mean + 1.915 * sin(anomaly) + 0.020 * sin(2 * anomaly))
+    obliquity = radians(23.439 - 0.00000036 * days)
+    ascension = degrees(atan2(cos(obliquity) * sin(apparent), cos(apparent)))
+    return round(((mean - ascension + 180) % 360 - 180) * 240)
+
+
 def adjust_birth_time(birth: BirthInput, options: CalculationOptions) -> TimeAdjustment:
     """Use the actual UTC instant, including historical and seasonal offsets."""
-    if options.equation_of_time:
-        raise NotImplementedError("equation_of_time requires independently verified ephemeris")
+    if options.equation_of_time and (not options.use_true_solar_time or birth.longitude is None):
+        raise ValueError("真太陽時需要出生地經度與經度校正。")
     local = resolve_local(birth)
     instant = local.astimezone(timezone.utc)
     offset = int(local.utcoffset().total_seconds())
@@ -69,7 +87,9 @@ def adjust_birth_time(birth: BirthInput, options: CalculationOptions) -> TimeAdj
     # Wrap the longitude at the date line relative to local standard time.
     delta = (birth.longitude - result.standard_meridian + 180) % 360 - 180
     result.longitude_correction_minutes = delta * 4
-    result.adjusted_datetime = birth.local_datetime + timedelta(seconds=round(delta * 240) - dst)
+    equation = equation_seconds(instant) if options.equation_of_time else 0
+    result.equation_of_time_minutes = equation / 60
+    result.adjusted_datetime = birth.local_datetime + timedelta(seconds=round(delta * 240) - dst + equation)
     return result
 
 

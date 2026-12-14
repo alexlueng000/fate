@@ -25,6 +25,10 @@ CHART = {'gender': '男', 'four_pillars': {'year': ['甲', '子'], 'month': ['�
 @pytest.fixture
 def sessions(tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path / 'complete.sqlite'}", connect_args={'check_same_thread': False, 'timeout': 10})
+    # Streaming writes use a second session while the request still reads
+    # the snapshot. WAL lets readers coexist with the completion transaction.
+    with engine.connect() as connection:
+        connection.exec_driver_sql("PRAGMA journal_mode=WAL")
     for model in (UserProfile, LiuyaoHexagram, Conversation, Message, UserQuota):
         model.__table__.create(engine)
     factory = sessionmaker(engine)

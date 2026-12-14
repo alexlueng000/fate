@@ -2,12 +2,12 @@ import re
 import json
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from typing import Any, Dict, Literal, Optional, List
+from typing import Any, Dict, Optional, List
 
-from fastapi import APIRouter, Depends
-from pydantic import BaseModel, Field, field_validator
+from fastapi import APIRouter, Depends, Query
+from app.schemas.paipan import PaipanIn, chart_digest
 import requests
-from lunar_python import Solar, Lunar
+from lunar_python import Solar, Lunar, LunarYear
 from lunar_python.eightchar import Yun
 from sqlalchemy.orm import Session
 from ..db import get_db
@@ -25,9 +25,6 @@ from app.bazi_engine.enrichment import enrich_chart
 from app.core.logging import get_logger
 
 logger = get_logger("bazi")
-
-Gender = Literal["男", "女"]
-Calendar = Literal["gregorian", "lunar"]
 
 router = APIRouter(prefix="/bazi", tags=["bazi"])
 
@@ -58,8 +55,8 @@ ELEMENT_CN = {
 
 
 @router.get("/cities")
-def cities(q: str = ""):
-    return search_cities(q.strip()[:100])
+def cities(q: str = "", language: str = "zh-Hant"):
+    return search_cities(q.strip()[:100], language)
 
 
 def _split_ganzhi_to_list(gz: str) -> List[str]:
@@ -248,16 +245,13 @@ def get_today_reminder(
     focus = _infer_recent_focus(db, user_id)
     return _build_reminder_payload(focus, lunar_info, day_master)
 
-class PaipanIn(BaseModel):
-    gender: Gender                         # "男" / "女"
-    calendar: Calendar = "gregorian"
-    birth_date: str = Field(..., description="YYYY-MM-DD")
-    birth_time: str = Field(..., pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$", description="HH:MM")  # 24小时制
-    birthplace: str = Field(..., description="城市名称，如：广东阳春")
-    city_id: int | None = None
-    fold: Literal[0, 1] | None = None
-    use_true_solar: bool = True  # 兼容字段名：当前只做经度修正，不含均时差
-    leap_month: bool = False
+@router.get("/lunar-months")
+def lunar_months(year: int = Query(ge=1000, le=9998)):
+    return [
+        {"month": m.getMonth(), "days": m.getDayCount(),
+         "first": Solar.fromJulianDay(m.getFirstJulianDay()).toYmd()}
+        for m in LunarYear.fromYear(year).getMonths() if m.getYear() == year
+    ]
 
 
 def calculate_times(body: PaipanIn):
@@ -267,13 +261,19 @@ def calculate_times(body: PaipanIn):
     year, month, day = map(int, body.birth_date.split("-"))
     hour, minute = map(int, body.birth_time.split(":"))
     if body.calendar == "lunar":
-        lunar = Lunar.fromYmdHms(year, -month if body.leap_month else month, day, hour, minute, 0)
+        number = -month if body.leap_month else month
+        lunar_month = LunarYear.fromYear(year).getMonth(number)
+        if not lunar_month or day > lunar_month.getDayCount():
+            raise ValueError("農曆月份或日期不存在，請核對閏月與天數。")
+        lunar = Lunar.fromYmdHms(year, number, day, hour, minute, 0)
         local = datetime.fromisoformat(lunar.getSolar().toYmdHms())
     else:
         local = datetime(year, month, day, hour, minute)
     birth = BirthInput(local_datetime=local, timezone=city["timezone"], fold=body.fold,
                        longitude=city["longitude"], latitude=city["latitude"])
-    result = adjust_birth_time(birth, CalculationOptions(use_true_solar_time=body.use_true_solar))
+    result = adjust_birth_time(birth, CalculationOptions(
+        use_true_solar_time=body.use_true_solar, equation_of_time=body.equation_of_time,
+    ))
     adjusted = result.adjusted_datetime
     branches = "子丑寅卯辰巳午未申酉戌亥"
     before = branches[(local.hour + 1) // 2 % 12]
@@ -294,10 +294,25 @@ def calculate_times(body: PaipanIn):
             "correction_seconds": int((adjusted - local).total_seconds()),
         },
     }
+    if body.equation_of_time:
+        metadata["time_correction_method"] = "apparent_solar"
+        metadata["birth_context"]["equation_seconds"] = round(result.equation_of_time_minutes * 60)
+        # A few seconds of approximation can change the day or hour pillar.
+        boundary = adjusted.minute * 60 + adjusted.second
+        if ((adjusted.hour == 0 or adjusted.hour % 2) and boundary <= 5 or
+                (adjusted.hour == 23 or adjusted.hour % 2 == 0) and boundary >= 3595):
+            warnings.append("真太陽時接近換日或時辰邊界，數秒誤差可能影響命盤。")
     return adjusted, term_time(result), metadata
 
 
 @router.post("/calc_paipan")
+def preview_chart(body: PaipanIn):
+    result = calc_bazi(body)
+    if "mingpan" in result:
+        result["chart_digest"] = chart_digest(result["mingpan"])
+    return result
+
+
 def calc_bazi(body: PaipanIn):
     try:
         dt_obj, reference, time_metadata = calculate_times(body)
@@ -343,8 +358,8 @@ def calc_bazi(body: PaipanIn):
                 "gender": body.gender,
                 "four_pillars": four_pillars,
                 "dayun": dayun_list,
-                "solar_date": birthday_adjusted,  # 公历，经度修正不含均时差
-                "calculation_version": "overseas-2.2",
+                "solar_date": birthday_adjusted,
+                "calculation_version": "overseas-2.3" if body.equation_of_time else "overseas-2.2",
                 **time_metadata,
             }
         })

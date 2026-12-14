@@ -76,7 +76,7 @@ class ProfileService:
             birth_time=data.birth_time,
             birth_location=data.birth_location,
             city_id=data.city_id, fold=data.fold,
-            use_true_solar=data.use_true_solar, leap_month=data.leap_month,
+            use_true_solar=data.use_true_solar, equation_of_time=data.equation_of_time, leap_month=data.leap_month,
         )
         if "error" in bazi_chart:
             raise ValueError(bazi_chart["error"])
@@ -87,7 +87,9 @@ class ProfileService:
             user_id=user_id,
             gender=data.gender,
             calendar_type=data.calendar_type,
-            birth_date=data.birth_date,
+            # SQL DATE stores the local civil date. Keep the original lunar
+            # components (including leap month) in the immutable chart context.
+            birth_date=datetime.fromisoformat(context["local_time"]).date(),
             birth_time=data.birth_time,
             birth_location=data.birth_location,
             birth_longitude=context["longitude"],
@@ -132,23 +134,32 @@ class ProfileService:
         context = chart.get("birth_context", {})
         settings = dict(city_id=context.get("city_id"), fold=context.get("fold"),
                         leap_month=context.get("leap_month", False),
+                        equation_of_time=chart.get("time_correction_method") == "apparent_solar",
                         use_true_solar=chart.get("time_correction_method") != "none")
         updates = data.model_dump(exclude_unset=True)
         if updates.get("birth_location", profile.birth_location) != profile.birth_location:
             settings.update(city_id=None, fold=None)
         options = {k: updates.pop(k) for k in settings if k in updates}
+        current = {k: getattr(profile, k) for k in ("gender", "calendar_type", "birth_time", "birth_location")}
+        current["birth_date"] = profile.input_birth_date
+        if updates.get("birth_date") is not None:
+            updates["birth_date"] = str(updates["birth_date"])
+        if options.get("use_true_solar") is False:
+            options.setdefault("equation_of_time", False)
+        if updates.get("calendar_type") == "solar" and "leap_month" not in options:
+            options["leap_month"] = False
         changes = {k: v for k, v in updates.items() if v is not None and
-                   k not in ("birth_latitude", "birth_longitude") and getattr(profile, k) != v}
+                   k in current and current[k] != v}
         if changes or any(settings[k] != v for k, v in options.items()):
             settings.update(options)
-            fields = {k: changes.get(k, getattr(profile, k)) for k in
-                      ("gender", "calendar_type", "birth_date", "birth_time", "birth_location")}
+            fields = {**current, **changes}
             bazi_chart = ProfileService._calculate_bazi_chart(**fields, **settings)
             if "error" in bazi_chart:
                 raise ValueError(bazi_chart["error"])
+            context = bazi_chart["mingpan"]["birth_context"]
+            changes["birth_date"] = datetime.fromisoformat(context["local_time"]).date()
             for field, value in changes.items():
                 setattr(profile, field, value)
-            context = bazi_chart["mingpan"]["birth_context"]
             profile.birth_longitude = context["longitude"]
             profile.birth_latitude = context["latitude"]
             profile.bazi_chart = bazi_chart
@@ -182,19 +193,20 @@ class ProfileService:
     def _calculate_bazi_chart(
         gender: str,
         calendar_type: str,
-        birth_date: date,
+        birth_date: date | str,
         birth_time: time,
         birth_location: str,
         city_id: int | None = None,
         fold: int | None = None,
         use_true_solar: bool = True,
+        equation_of_time: bool = False,
         leap_month: bool = False,
     ) -> dict:
         return calc_bazi(PaipanIn(
             gender="男" if gender == "male" else "女",
             calendar="gregorian" if calendar_type == "solar" else "lunar",
-            birth_date=birth_date.strftime("%Y-%m-%d"),
+            birth_date=str(birth_date),
             birth_time=birth_time.strftime("%H:%M"),
             birthplace=birth_location, city_id=city_id, fold=fold,
-            use_true_solar=use_true_solar, leap_month=leap_month,
+            use_true_solar=use_true_solar, equation_of_time=equation_of_time, leap_month=leap_month,
         ))
