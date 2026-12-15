@@ -33,6 +33,7 @@ token.py
 migrations/
 !migrations/
 migrations/*
+!migrations/20261215_web_auth.sql
 !migrations/add_refund_ledger_tables.sql
 !migrations/2026-12-11_chart_analyses.sql
 alembic.ini
@@ -54,5 +55,6 @@ docs/
 docs/*
 !docs/stage-consultation-plan.md
 !docs/chart-analysis.md
+!docs/web-auth.md
 kb_index/bazi/
 kb_index/liuyao/

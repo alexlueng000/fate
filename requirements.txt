@@ -90,3 +90,5 @@ tencentcloud-sdk-python>=3.0.1000
 # -----------------------------
 
 python-multipart
+google-auth[requests]>=2.29,<3
+CacheControl>=0.14,<1

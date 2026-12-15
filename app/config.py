@@ -105,8 +105,9 @@ class Settings(BaseSettings):
     wechat_platform_public_key_path: Optional[str] = None
 
     # -----------------------------
-    # Redis
+    # Web identity and shared rate limits
     # -----------------------------
+    google_client_id: Optional[str] = None
     redis_url: str = "redis://localhost:6379/0"
 
     # -----------------------------

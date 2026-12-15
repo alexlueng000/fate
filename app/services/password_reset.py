@@ -6,7 +6,7 @@
 from __future__ import annotations
 from app.i18n import message as localized_message
 
-import random
+import secrets
 import string
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Tuple
@@ -30,7 +30,7 @@ MAX_FAILED_ATTEMPTS = 5
 
 def generate_code() -> str:
     """生成6位数字验证码"""
-    return ''.join(random.choices(string.digits, k=CODE_LENGTH))
+    return ''.join(secrets.choice(string.digits) for _ in range(CODE_LENGTH))
 
 
 def can_send_code(db: Session, email: str) -> Tuple[bool, Optional[str]]:
@@ -154,6 +154,7 @@ def verify_and_reset_password(
         )
         .order_by(PasswordResetCode.created_at.desc())
         .limit(1)
+        .with_for_update()
     ).scalars().first()
 
     if not reset_code:
@@ -177,6 +178,7 @@ def verify_and_reset_password(
     try:
         password_hash = hash_password(new_password)
         set_password_hash(db, user, password_hash)
+        user.email_verified_at = now
 
         # 标记验证码为已使用
         reset_code.is_used = True

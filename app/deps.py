@@ -78,7 +78,7 @@ async def get_current_user(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token")
 
     user: Optional[models.User] = db.query(models.User).get(user_id)  # type: ignore[arg-type]
-    if not user:
+    if not user or user.status != 1:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
 
     return user
@@ -106,7 +106,7 @@ async def get_current_user_optional(
             return None
         user_id = int(sub)
         user: Optional[models.User] = db.query(models.User).get(user_id)  # type: ignore[arg-type]
-        return user
+        return user if user and user.status == 1 else None
     except Exception as e:
         logger.debug("get_current_user_optional_failed", error=str(e))
         return None
@@ -130,10 +130,8 @@ def _extract_bearer_token_strict(request: Request) -> str:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=localized_message("api_c1f65837307903"))
     return auth_header.split(" ", 1)[1].strip()
 
-def get_current_user_or_401(request: Request) -> int:
-    """
-    返回 user_id（int）。只做 token 解码，不访问数据库。
-    """
+def get_current_user_or_401(request: Request, db: Session = Depends(get_db)) -> int:
+    """Reject old tokens as soon as the account is closed."""
     token = _extract_bearer_token_strict(request)
     try:
         payload = decode_token(token)
@@ -143,21 +141,20 @@ def get_current_user_or_401(request: Request) -> int:
     if not sub:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=localized_message("api_d184a477b4648f"))
     try:
-        return int(sub)
+        user_id = int(sub)
     except ValueError:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=localized_message("api_50f7da3a2df220"))
+    user = db.get(models.User, user_id)
+    if not user or user.status != 1:
+        raise HTTPException(401, "User not found")
+    return user_id
 
 def get_current_user_obj_or_401(
     request: Request,
     db: Session = Depends(get_db),
-) -> User:
+) -> models.User:
     """
     返回完整 User 对象；会查询数据库并校验用户存在/状态。
     """
-    user_id = get_current_user_or_401(request)
-    user = db.get(User, user_id)
-    if not user:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=localized_message("api_9af525f329448b"))
-    # 如果有“禁用/冻结”字段，在这里加校验
-    # if user.is_disabled: raise HTTPException(403, "账号已禁用")
-    return user
+    user_id = get_current_user_or_401(request, db)
+    return db.get(models.User, user_id)

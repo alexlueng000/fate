@@ -68,6 +68,9 @@ class User(Base):
         comment="邮箱（Web 登录/通知）；可空；唯一约束见 uq_users_email"
     )
 
+    email_verified_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    google_sub: Mapped[Optional[str]] = mapped_column(String(255), unique=True, nullable=True)
+
     username: Mapped[Optional[str]] = mapped_column(
         String(64),
         nullable=True,

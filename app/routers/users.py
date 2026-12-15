@@ -1,8 +1,13 @@
 # app/routers/users.py
 from __future__ import annotations
+import secrets
+from datetime import datetime, timezone
+from typing import Literal
+
 from app.i18n import message as localized_message
 
-from fastapi import APIRouter, Depends, HTTPException, status, Request
+from fastapi import APIRouter, Depends, HTTPException, status, Request, Response
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db import get_db, get_db_tx
@@ -11,11 +16,12 @@ from app.security import create_access_token, hash_password, verify_password
 from app.services.users import (
     get_or_create_by_openid,
     get_or_create_by_phone,
-    create_user_email_password,
     get_by_email,
     touch_last_login,
 )
-from app.services.invitation_codes import validate_code, use_code
+from app.services.invitation_codes import validate_code
+from app.services import web_verification as verification
+from app.services.account_deletion import erase_account
 from app.services.wechat import jscode2session
 from app.deps import get_current_user
 from app.models.user import User
@@ -31,19 +37,28 @@ DEV_OPENID = getattr(settings, "dev_openid", "dev_openid")
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
+class WebCodeRequest(BaseModel):
+    email: EmailStr = Field(max_length=254)
+    purpose: Literal["register", "login", "google"]
+
+
 class WebRegisterRequest(BaseModel):
-    """Web 注册：邮箱 + 密码 + 邀请码 + 昵称(可选) + 头像(可选)"""
-    email: EmailStr = Field(..., description="邮箱（唯一）")
-    username: str = Field(..., description="用户名（唯一）")
-    password: str = Field(..., min_length=6, max_length=128, description="明文密码（后台会做哈希）")
-    invitation_code: str = Field(..., min_length=4, max_length=32, description="邀请码")
-    nickname: str | None = Field(None, max_length=64, description="昵称（可选）")
-    avatar_url: str | None = Field(None, max_length=256, description="头像URL（可选）")
+    email: EmailStr = Field(max_length=254)
+    password: str = Field(min_length=12, max_length=128)
+    code: str = Field(pattern=r"^[0-9]{6}$")
+
 
 class WebLoginRequest(BaseModel):
-    """Web 登录：邮箱 + 密码"""
-    email: EmailStr = Field(..., description="注册邮箱")
-    password: str = Field(..., min_length=6, max_length=128, description="明文密码")
+    email: EmailStr = Field(max_length=254)
+    password: str = Field(min_length=6, max_length=128)
+    code: str | None = Field(None, pattern=r"^[0-9]{6}$")
+
+
+class GoogleLoginRequest(BaseModel):
+    credential: str = Field(min_length=1, max_length=8192)
+    nonce: str = Field(pattern=r"^[a-zA-Z0-9_-]{43}$")
+    code: str | None = Field(None, pattern=r"^[0-9]{6}$")
+
 
 class MpLoginRequest(BaseModel):
     """
@@ -80,85 +95,91 @@ class AuthResponse(BaseModel):
 
 # ================================== Web 账户：注册 / 登录 ==================================
 
-@router.post("/auth/web/register", response_model=AuthResponse)
-def web_register(
-    request: Request,
-    payload: WebRegisterRequest,
-    db: Session = Depends(get_db_tx)
-) -> AuthResponse:
-    """
-    Web 注册（邮箱+密码+邀请码）：
-    - 先验证邀请码是否有效
-    - 校验邮箱唯一；密码在路由层进行哈希（推荐 Argon2id/bcrypt），再写入数据库。
-    - 成功后直接签发 Access Token（与现有 token 体系一致），并返回。
-    """
-    # 1) 验证邀请码
-    is_valid, error_msg, inv_code = validate_code(db, payload.invitation_code)
-    if not is_valid:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=error_msg)
-
-    # 2) 查重
-    existing = get_by_email(db, payload.email)
-    if existing:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=localized_message("api_a5ac88ed33bf04"))
-
-    # 3) 生成密码哈希（由 app.security.hash_password 实现）
-    pwd_hash = hash_password(payload.password)
-
-    # 4) 创建用户（source=web）
-    user = create_user_email_password(
-        db,
-        email=str(payload.email),
-        username=str(payload.username),
-        password_hash=pwd_hash,
-        nickname=payload.nickname,
-        avatar_url=payload.avatar_url,
-        is_admin=False,
-        source="web",
-    )
-
-    # 5) 记录邀请码使用
-    client_ip = request.client.host if request.client else None
-    use_code(db, inv_code, user.id, ip_address=client_ip)
-
-    # 6) 登录痕迹（可选）
-    touch_last_login(db, user)
-
-    # 7) 签发 JWT（与你现有逻辑保持一致）
+def finish_web_auth(db: Session, user: User) -> AuthResponse:
+    if user.status != 1:
+        raise HTTPException(403, "auth_blocked")
+    try:
+        touch_last_login(db, user)
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "account_conflict") from exc
     token = create_access_token(user.id, extra={"is_admin": user.is_admin})
+    return AuthResponse(access_token=token, user=UserOut.model_validate(user))
 
-    return AuthResponse(
-        access_token=token,
-        user=UserOut.model_validate(user)
-    )
+
+def new_web_user(db: Session, email: str, **fields) -> User:
+    user = User(email=email, status=1, username="user_" + secrets.token_hex(8),
+                email_verified_at=datetime.now(timezone.utc), **fields)
+    db.add(user)
+    return user
+
+
+@router.post("/auth/web/send-code")
+async def send_web_code(request: Request, payload: WebCodeRequest):
+    await verification.send_code(request, str(payload.email).lower(), payload.purpose)
+    return {"expires_in": 600}
+
+
+@router.post("/auth/web/register", response_model=AuthResponse)
+def web_register(request: Request, payload: WebRegisterRequest, db: Session = Depends(get_db_tx)):
+    email = str(payload.email).lower()
+    verification.limit_ip(request, "register", 60)
+    verification.verify_code(email, "register", payload.code)
+    if get_by_email(db, email):
+        raise HTTPException(409, "account_conflict")
+    user = new_web_user(db, email, source="web", password_hash=hash_password(payload.password))
+    return finish_web_auth(db, user)
 
 
 @router.post("/auth/web/login", response_model=AuthResponse)
-def web_login(payload: WebLoginRequest, db: Session = Depends(get_db_tx)) -> AuthResponse:
-    """
-    Web 登录（邮箱+密码）：
-    - 验证邮箱存在与密码匹配；状态为 blocked/deleted 的用户拒绝登录。
-    """
-    user = get_by_email(db, payload.email)
-    if not user or not user.password_hash:
-        # 统一返回 401，避免暴露“邮箱是否存在”的信息
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=localized_message("api_a70bd74149c2a7"))
+def web_login(request: Request, payload: WebLoginRequest, db: Session = Depends(get_db_tx)):
+    email = str(payload.email).lower()
+    verification.limit_ip(request, "login-ip", 100)
+    verification.limit("login-email", email, 12, 600)
+    user = get_by_email(db, email)
+    if not user or not user.password_hash or not verify_password(payload.password, user.password_hash):
+        raise HTTPException(401, "credentials_invalid")
+    if not user.email_verified_at:
+        if not payload.code:
+            raise HTTPException(403, "verify_email")
+        verification.verify_code(email, "login", payload.code)
+        user.email_verified_at = datetime.now(timezone.utc)
+    return finish_web_auth(db, user)
 
-    # 账户状态检查（若你启用了 status 字段）
-    if getattr(user, "status", 1) != 1:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=localized_message("api_5f4e2b7584d80b"))
 
-    if not verify_password(payload.password, user.password_hash):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=localized_message("api_a70bd74149c2a7"))
+@router.get("/auth/web/google/config")
+def google_config(request: Request, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    if not settings.google_client_id:
+        return {"client_id": None}
+    verification.limit_ip(request, "google-config", 300)
+    nonce = secrets.token_urlsafe(32)
+    verification.run("return redis.call('SET', KEYS[1], 1, 'EX', 900)", verification.key("nonce", nonce))
+    return {"client_id": settings.google_client_id, "nonce": nonce}
 
-    # 登录痕迹
-    touch_last_login(db, user)
 
-    token = create_access_token(user.id, extra={"is_admin": user.is_admin})
-    return AuthResponse(
-        access_token=token,
-        user=UserOut.model_validate(user)
-    )
+@router.post("/auth/web/google", response_model=AuthResponse)
+def google_login(request: Request, payload: GoogleLoginRequest, db: Session = Depends(get_db_tx)):
+    verification.limit_ip(request, "google", 100)
+    key = verification.key("nonce", payload.nonce)
+    if not verification.run("return redis.call('EXISTS', KEYS[1])", key):
+        raise HTTPException(401, "google_invalid")
+    sub, email, authoritative = verification.google_identity(payload.credential, payload.nonce)
+    user = db.query(User).filter_by(google_sub=sub).first()
+    if not user:
+        user = db.query(User).filter_by(email=email).with_for_update().first()
+        if user and (user.google_sub or not user.email_verified_at):
+            raise HTTPException(409, "google_existing")
+        if user or not authoritative:
+            if not payload.code:
+                raise HTTPException(403, {"code": "google_verify", "email": email})
+            verification.verify_code(email, "google", payload.code)
+        if not user:
+            user = new_web_user(db, email, source="google")
+        user.google_sub = sub
+    if not verification.run("return redis.call('DEL', KEYS[1])", key):
+        raise HTTPException(401, "google_invalid")
+    return finish_web_auth(db, user)
 
 
 # ================================== 小程序：登录（开发态兼容版） ==================================
@@ -262,6 +283,61 @@ def me(current_user: User = Depends(get_current_user), db: Session = Depends(get
         }
 
     return user_data
+
+
+class UsernameChange(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    username: str = Field(min_length=1, max_length=32, pattern=r"^[\p{L}\p{N}][\p{L}\p{M}\p{N} _.-]*$")
+
+
+@router.patch("/me/username")
+def update_username(payload: UsernameChange, current_user: User = Depends(get_current_user),
+                    db: Session = Depends(get_db_tx)):
+    user = db.get(User, current_user.id)
+    if not user or user.status != 1:
+        raise HTTPException(401, "auth_blocked")
+    name = payload.username
+    if db.query(User.id).filter(User.username == name, User.id != user.id).first():
+        raise HTTPException(409, "username_taken")
+    user.username = user.nickname = name
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        raise HTTPException(409, "username_taken") from exc
+    return {"id": user.id, "username": user.username, "nickname": user.nickname}
+
+
+class CloseAccount(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    code: str = Field(pattern=r"^[0-9]{6}$")
+    confirm: Literal[True]
+
+
+@router.post("/me/deletion-code")
+async def send_deletion_code(request: Request, current_user: User = Depends(get_current_user)):
+    purpose = f"delete:{current_user.id}"
+    if current_user.email:
+        await verification.send_code(request, current_user.email.lower(), purpose)
+    elif current_user.phone:
+        sms = create_sms_service(settings)
+        if sms.dev_mode or not validate_china_phone(current_user.phone):
+            raise HTTPException(503, "sms_unavailable")
+        await verification.send_code(request, current_user.phone, purpose, sms=sms)
+    else:
+        raise HTTPException(400, "email_required")
+    return {"expires_in": 600}
+
+
+@router.delete("/me")
+def close_account(payload: CloseAccount, current_user: User = Depends(get_current_user),
+                  db: Session = Depends(get_db_tx)):
+    user = db.query(User).filter_by(id=current_user.id, status=1).with_for_update().first()
+    if not user or not (user.email or user.phone):
+        raise HTTPException(403, "email_required")
+    verification.verify_code((user.email or user.phone).lower(), f"delete:{user.id}", payload.code)
+    erase_account(db, user)
+    db.commit()
+    return {"deleted": True}
 
 
 # ================================== 邀请码验证 ==================================
@@ -507,7 +583,7 @@ class ResetPasswordRequest(BaseModel):
     """重置密码请求"""
     email: EmailStr = Field(..., description="注册邮箱")
     code: str = Field(..., min_length=6, max_length=6, description="6位验证码")
-    new_password: str = Field(..., min_length=6, max_length=128, description="新密码")
+    new_password: str = Field(..., min_length=12, max_length=128, description="新密码")
 
 
 class ResetPasswordResponse(BaseModel):
@@ -586,6 +662,8 @@ def reset_password(
     )
 
     if not success:
+        # Persist failed attempts before raising the HTTP error.
+        db.commit()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=message
