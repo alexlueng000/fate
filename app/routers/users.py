@@ -44,8 +44,8 @@ class WebCodeRequest(BaseModel):
 
 class WebRegisterRequest(BaseModel):
     email: EmailStr = Field(max_length=254)
-    password: str = Field(min_length=12, max_length=128)
-    code: str = Field(pattern=r"^[0-9]{6}$")
+    password: str = Field(min_length=8, max_length=128)
+    code: str | None = Field(None, pattern=r"^[0-9]{6}$")
 
 
 class WebLoginRequest(BaseModel):
@@ -107,15 +107,23 @@ def finish_web_auth(db: Session, user: User) -> AuthResponse:
     return AuthResponse(access_token=token, user=UserOut.model_validate(user))
 
 
-def new_web_user(db: Session, email: str, **fields) -> User:
+def new_web_user(db: Session, email: str, *, verified: bool = True, **fields) -> User:
     user = User(email=email, status=1, username="user_" + secrets.token_hex(8),
-                email_verified_at=datetime.now(timezone.utc), **fields)
+                email_verified_at=datetime.now(timezone.utc) if verified else None, **fields)
     db.add(user)
     return user
 
 
+@router.get("/auth/web/config")
+def web_auth_config(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return {"email_verification_required": settings.require_email_verification}
+
+
 @router.post("/auth/web/send-code")
 async def send_web_code(request: Request, payload: WebCodeRequest):
+    if payload.purpose in ("register", "login") and not settings.require_email_verification:
+        raise HTTPException(409, "verification_disabled")
     await verification.send_code(request, str(payload.email).lower(), payload.purpose)
     return {"expires_in": 600}
 
@@ -124,10 +132,14 @@ async def send_web_code(request: Request, payload: WebCodeRequest):
 def web_register(request: Request, payload: WebRegisterRequest, db: Session = Depends(get_db_tx)):
     email = str(payload.email).lower()
     verification.limit_ip(request, "register", 60)
-    verification.verify_code(email, "register", payload.code)
+    if settings.require_email_verification:
+        if not payload.code:
+            raise HTTPException(422, "code_invalid")
+        verification.verify_code(email, "register", payload.code)
     if get_by_email(db, email):
         raise HTTPException(409, "account_conflict")
-    user = new_web_user(db, email, source="web", password_hash=hash_password(payload.password))
+    user = new_web_user(db, email, verified=settings.require_email_verification,
+                        source="web", password_hash=hash_password(payload.password))
     return finish_web_auth(db, user)
 
 
@@ -139,7 +151,7 @@ def web_login(request: Request, payload: WebLoginRequest, db: Session = Depends(
     user = get_by_email(db, email)
     if not user or not user.password_hash or not verify_password(payload.password, user.password_hash):
         raise HTTPException(401, "credentials_invalid")
-    if not user.email_verified_at:
+    if not user.email_verified_at and settings.require_email_verification:
         if not payload.code:
             raise HTTPException(403, "verify_email")
         verification.verify_code(email, "login", payload.code)
@@ -583,7 +595,7 @@ class ResetPasswordRequest(BaseModel):
     """重置密码请求"""
     email: EmailStr = Field(..., description="注册邮箱")
     code: str = Field(..., min_length=6, max_length=6, description="6位验证码")
-    new_password: str = Field(..., min_length=12, max_length=128, description="新密码")
+    new_password: str = Field(..., min_length=8, max_length=128, description="新密码")
 
 
 class ResetPasswordResponse(BaseModel):

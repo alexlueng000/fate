@@ -108,6 +108,12 @@ class Settings(BaseSettings):
     # Web identity and shared rate limits
     # -----------------------------
     google_client_id: Optional[str] = None
+    skip_email_verification: bool = False
+
+    @property
+    def require_email_verification(self) -> bool:
+        return not (self.is_development() and self.skip_email_verification)
+
     redis_url: str = "redis://localhost:6379/0"
 
     # -----------------------------

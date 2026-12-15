@@ -255,3 +255,36 @@ def test_phone_deletion_rejects_mock_sms_and_login_codes(site, monkeypatch):
     phone, code = sms.send_verification_code.call_args.args
     assert phone == "13800138000"
     assert client.request("DELETE", path, json=dict(code=code, confirm=True)).status_code == 200
+
+
+def test_local_preview_password_only_and_reenable_verification(site, monkeypatch):
+    client, engine, mail, _ = site
+    monkeypatch.setattr(users.settings, 'app_env', 'development')
+    monkeypatch.setattr(users.settings, 'skip_email_verification', True)
+    assert not client.get('config').json()['email_verification_required']
+    data = dict(email=EMAIL, password='abc12345')
+    assert client.post('register', json=dict(data, password='abc1234')).status_code == 422
+    uid = client.post('register', json=data).json()['user']['id']
+    assert client.post('register', json=data).status_code == 409
+    for purpose in ('register', 'login'):
+        assert client.post('send-code', json=dict(email=EMAIL, purpose=purpose)).status_code == 409
+    assert client.post('login', json=dict(data, password='wrongpwd')).status_code == 401
+    assert client.post('login', json=data).json()['user']['id'] == uid
+    mail.assert_not_awaited()
+    with Session(engine) as db:
+        assert db.get(users.User, uid).email_verified_at is None
+    monkeypatch.setattr(users.settings, 'app_env', 'production')
+    assert client.get('config').json()['email_verification_required']
+    assert client.post('register', json=data).status_code == 422
+    assert client.post('login', json=data).json()['detail'] == 'verify_email'
+    assert client.post('login', json=dict(data, code=send(site, 'login'))).status_code == 200
+
+
+def test_eight_character_password_with_verification(site):
+    from pydantic import ValidationError
+    client, _, _, _ = site
+    data = dict(email=EMAIL, code=send(site, 'register'))
+    assert client.post('register', json=dict(data, password='abc12345')).status_code == 200
+    with pytest.raises(ValidationError):
+        users.ResetPasswordRequest(**data, new_password='abc1234')
+    assert users.ResetPasswordRequest(**data, new_password='abc12345').new_password == 'abc12345'

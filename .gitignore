@@ -58,3 +58,6 @@ docs/*
 !docs/web-auth.md
 kb_index/bazi/
 kb_index/liuyao/
+
+# Local application logs
+/logs/*.log*

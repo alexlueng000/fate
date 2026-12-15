@@ -1,11 +1,11 @@
 from app.i18n import message as localized_message
 # app/chat/router.py
 from typing import Any, Optional
-from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import Body, APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
 from sqlalchemy.orm import Session
 
 from ..db import get_db, get_db_tx
-from ..deps import get_current_user_optional
+from ..deps import get_current_user, get_current_user_optional
 from ..models import User
 from ..services.quota import QuotaService
 from app.schemas.chat import (
@@ -35,6 +35,19 @@ def chat_init(
     user_id = current_user.id if current_user else None
     cid = init_chat(user_id=user_id, db=db)
     return ChatInitResp(conversation_id=cid)
+
+@router.post("/init/reading", response_model=ChatInitResp)
+def init_reading_chat(
+    guest_analysis_public_id: str = Body(embed=True, min_length=1, max_length=36),
+    db: Session = Depends(get_db_tx),
+    current_user: User = Depends(get_current_user),
+):
+    """Start a follow-up from the saved reading, independent of the live profile."""
+    from app.services.bazi_opening_request import reading_chart
+    _, chart = reading_chart(db, current_user.id, guest_analysis_public_id)
+    cid = init_chat(user_id=current_user.id, db=db, paipan=chart)
+    return ChatInitResp(conversation_id=cid)
+
 
 @router.post("/start", response_model=ChatStartResp)
 def chat_start(
