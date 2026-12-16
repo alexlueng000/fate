@@ -276,3 +276,76 @@ def test_http_lookup_retry_replay_and_missing_table_never_generate_unprotected(o
         assert client.post('/chat/start/status', json={}).status_code == 503
         assert client.get(f'/chat/conversations/{cid}/opening').status_code == 503
     assert len(calls) == 1 and stats(openings) == (1, 2)
+
+
+def test_reading_chat_saves_report_chart_and_preserves_live_profile(openings, monkeypatch):
+    from app.chat import service
+    from app.routers import chat
+    from app.routers.conversations import get_conversation
+
+    cached = {}
+    monkeypatch.setattr(service, 'set_conv', lambda cid, data: cached.update(data))
+    monkeypatch.setattr(service.utils, 'load_system_prompt_from_db', lambda: 'test')
+    monkeypatch.setattr(service.utils, 'build_full_system_prompt', lambda base, history, paipan: paipan['gender'])
+    app = FastAPI()
+    app.include_router(chat.router)
+    app.dependency_overrides[chat.get_current_user] = lambda: SimpleNamespace(id=1)
+
+    def session():
+        with openings() as db:
+            yield db
+
+    app.dependency_overrides[chat.get_db_tx] = session
+    with TestClient(app) as client:
+        response = client.post('/chat/init/reading', json={'guest_analysis_public_id': 'owned-guest'})
+        assert response.status_code == 200, response.text
+        cid = int(response.json()['conversation_id'].split('_')[-1])
+    assert cached['pinned'] == '女'
+    assert stats(openings) == (0, 0)
+    with openings() as db:
+        assert db.get(Conversation, cid).profile_id is None
+        profile = db.get(UserProfile, 1)
+        assert profile.bazi_chart == {'mingpan': CHART}
+        assert not get_conversation(1, db, 1).profile_changed
+        profile.bazi_chart = {'mingpan': {**CHART, 'solar_date': '2001-01-02 08:00:00'}}
+        db.commit()
+    with openings() as db:
+        assert get_conversation(1, db, 1).profile_changed
+        assert get_conversation(cid, db, 1).profile['bazi_chart'] == {**CHART, 'gender': '女'}
+
+
+@pytest.mark.parametrize('change,expected', [
+    ({'user_id': 2}, 404), ({'user_id': None}, 404), ({'status': 'running'}, 400),
+    ({'expires_at': datetime(2000, 1, 1)}, 400), ({'bazi_result': {}}, 400),
+])
+def test_reading_chat_never_falls_back_to_profile(openings, change, expected):
+    from app.routers.chat import init_reading_chat
+    with openings() as db:
+        row = db.get(GuestAnalysis, 1)
+        for field, value in change.items():
+            setattr(row, field, value)
+        db.commit()
+        with pytest.raises(HTTPException) as error:
+            init_reading_chat('owned-guest', db, SimpleNamespace(id=1))
+        assert error.value.status_code == expected
+        assert db.scalar(select(func.count()).select_from(Conversation)) == 2
+
+
+def test_guest_reading_bind_is_owner_only_and_repeatable(openings):
+    from app.routers.guest_analysis import bind_guest_analysis, get_guest_analysis
+    with openings() as db:
+        row = db.get(GuestAnalysis, 1)
+        row.user_id = None
+        db.commit()
+        assert get_guest_analysis(row.public_id, db, None).id == row.id
+        for _ in range(2):
+            assert asyncio.run(bind_guest_analysis(row.public_id, db, SimpleNamespace(id=1))).user_id == 1
+        assert db.get(UserProfile, 1).bazi_chart == {'mingpan': CHART}
+        with pytest.raises(HTTPException) as error:
+            asyncio.run(bind_guest_analysis(row.public_id, db, SimpleNamespace(id=2)))
+        assert error.value.status_code == 404
+        for viewer in (None, SimpleNamespace(id=2)):
+            with pytest.raises(HTTPException) as error:
+                get_guest_analysis(row.public_id, db, viewer)
+            assert error.value.status_code == 404
+        assert get_guest_analysis(row.public_id, db, SimpleNamespace(id=1)).user_id == 1

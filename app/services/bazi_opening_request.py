@@ -35,6 +35,22 @@ def _chart(payload):
     return chart
 
 
+def reading_chart(db, user_id, public_id, *, lock=False):
+    query = select(GuestAnalysis).where(GuestAnalysis.public_id == public_id,
+                                        GuestAnalysis.user_id == user_id)
+    if lock:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    analysis = db.scalar(query)
+    if not analysis:
+        raise HTTPException(404, '游客分析不存在或尚未保存到当前账户')
+    if analysis.status != 'succeeded':
+        raise HTTPException(400, '游客分析尚未生成完成')
+    if analysis.expires_at and analysis.expires_at < datetime.utcnow():
+        raise HTTPException(400, '游客分析已过期')
+    chart = _chart(analysis.bazi_result)
+    return analysis, chart
+
+
 def _source(db, user_id, req, *, lock=False):
     query = select(UserProfile).where(UserProfile.user_id == user_id)
     if lock:
@@ -42,18 +58,7 @@ def _source(db, user_id, req, *, lock=False):
     profile = db.scalar(query)
     profile_id = profile.id if profile else None
     if req.guest_analysis_public_id:
-        query = select(GuestAnalysis).where(GuestAnalysis.public_id == req.guest_analysis_public_id,
-                                            GuestAnalysis.user_id == user_id)
-        if lock:
-            query = query.with_for_update().execution_options(populate_existing=True)
-        analysis = db.scalar(query)
-        if not analysis:
-            raise HTTPException(404, '游客分析不存在或尚未保存到当前账户')
-        if analysis.status != 'succeeded':
-            raise HTTPException(400, '游客分析尚未生成完成')
-        if analysis.expires_at and analysis.expires_at < datetime.utcnow():
-            raise HTTPException(400, '游客分析已过期')
-        chart = _chart(analysis.bazi_result)
+        analysis, chart = reading_chart(db, user_id, req.guest_analysis_public_id, lock=lock)
         if not profile or profile.bazi_chart != analysis.bazi_result:
             profile_id = None
         identity = {'guest_analysis_public_id': analysis.public_id}

@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.chat.deepseek_client import call_deepseek, set_caller
 from app.db import get_db
-from app.deps import get_current_user
+from app.deps import get_current_user, get_current_user_optional
 from app.models import GuestAnalysis, User, UserProfile
 from app.schemas.guest_analysis import (
     GuestAnalysisBindResponse,
@@ -169,9 +169,10 @@ def start_guest_analysis(
 
 
 @router.get("/{public_id}", response_model=GuestAnalysisResponse)
-def get_guest_analysis(public_id: str, db: Session = Depends(get_db)):
+def get_guest_analysis(public_id: str, db: Session = Depends(get_db),
+                       current_user: User = Depends(get_current_user_optional)):
     analysis = db.query(GuestAnalysis).filter(GuestAnalysis.public_id == public_id).first()
-    if not analysis:
+    if not analysis or (analysis.user_id is not None and (not current_user or analysis.user_id != current_user.id)):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="游客分析不存在")
 
     if analysis.expires_at and analysis.expires_at < datetime.utcnow() and analysis.status != "expired":
@@ -188,11 +189,16 @@ async def bind_guest_analysis(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    analysis = db.query(GuestAnalysis).filter(GuestAnalysis.public_id == public_id).first()
-    if not analysis:
+    analysis = db.query(GuestAnalysis).filter(GuestAnalysis.public_id == public_id).with_for_update().first()
+    if not analysis or analysis.user_id not in (None, current_user.id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="游客分析不存在")
-    if analysis.status == "expired":
+    if analysis.status == "expired" or (analysis.expires_at and analysis.expires_at < datetime.utcnow()):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="游客分析已过期")
+
+    if analysis.status != "succeeded":
+        raise HTTPException(400, "游客分析尚未生成完成")
+    if analysis.user_id == current_user.id:
+        return GuestAnalysisBindResponse(ok=True, public_id=analysis.public_id, user_id=current_user.id)
 
     analysis.user_id = current_user.id
     analysis.bound_at = datetime.utcnow()

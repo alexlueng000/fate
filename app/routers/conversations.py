@@ -410,8 +410,10 @@ def get_conversation(
         if conv.profile_id and conv.bazi_chart_snapshot:
             from app.models.profile import UserProfile
             live_profile = db.get(UserProfile, conv.profile_id)
-            if live_profile and live_profile.bazi_chart != conv.bazi_chart_snapshot:
-                profile_changed = True
+            if live_profile:
+                live = live_profile.bazi_chart or {}
+                saved = conv.bazi_chart_snapshot
+                profile_changed = live.get("mingpan", live) != saved.get("mingpan", saved)
     else:
         if conv.liuyao_hexagram_id:
             from app.models.liuyao import LiuyaoHexagram
