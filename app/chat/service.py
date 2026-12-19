@@ -194,8 +194,9 @@ def start_chat(
                 from app.services.chart_analysis import cached_analysis
                 from sqlalchemy.exc import SQLAlchemyError
                 try:
-                    with db.begin_nested():
-                        interpretation = cached_analysis(db, profile_id, paipan)
+                    # End the optional cache read before the streaming writer starts.
+                    with Session(bind=db.get_bind()) as cache_db:
+                        interpretation = cached_analysis(cache_db, profile_id, paipan)
                 except (SQLAlchemyError, HTTPException, ValueError):
                     interpretation = None
                 if interpretation:
