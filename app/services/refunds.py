@@ -98,6 +98,12 @@ def finalize_successful_refund(db: Session, *, refund: Refund) -> bool:
     if refund.order.status == "REFUNDED":
         return True
 
+    if refund.order.product.kind == "report":
+        refund.order.status = "REFUNDED"
+        refund.failure_code = refund.failure_message = None
+        db.flush()
+        return True
+
     if refund.order.product.kind == "consultation":
         from app.services.consultation_passes import revoke
         try:

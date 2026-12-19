@@ -4,6 +4,7 @@ from __future__ import annotations
 import httpx
 
 from app.services import wechat_jsapi as jsapi_service
+from app.services.reading_sales import check_purchase, pending_checkout
 from app.schemas import (WeChatJsapiAuthorizeIn, WeChatJsapiAuthorizeOut,
                          WeChatJsapiCheckoutIn, WeChatJsapiCheckoutOut)
 
@@ -26,7 +27,7 @@ from app.services import orders as order_service
 from app.services.membership_service import apply_paid_product
 from app.services.products import get_by_code
 from app.services.quota import QuotaService
-from app.models import User, Order
+from app.models import User
 
 router = APIRouter(prefix="/payments", tags=["payments"])
 
@@ -37,15 +38,16 @@ def create_wechat_native_checkout(
     db: Session = Depends(get_db_tx),
     current_user: User = Depends(get_current_user),
 ) -> WeChatNativeCheckoutOut:
-    product = get_by_code(db, body.product_code, active_only=True)
-    if not product:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="商品不存在或已下架")
-
-    order = order_service._create_order(db, user=current_user, product=product)  # noqa: SLF001
-    try:
-        payment = pay_service.create_wechat_native_prepay(db, order=order)
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    product = check_purchase(db, current_user.id, "native", body.product_code, body.conversation_id, body.expected_price_cents, lock=True)
+    pending = pending_checkout(db, current_user.id, body.conversation_id, product, "WECHAT_NATIVE")
+    if pending:
+        order, payment = pending
+    else:
+        order = order_service._create_order(db, user=current_user, product=product, conversation_id=body.conversation_id)
+        try:
+            payment = pay_service.create_wechat_native_prepay(db, order=order)
+        except (ValueError, httpx.HTTPError) as exc:
+            raise HTTPException(502, "微信下单未确认，请稍后查看订单。") from exc
 
     return WeChatNativeCheckoutOut(order=order, payment=payment, code_url=payment.pay_url or "")
 
@@ -56,34 +58,7 @@ def create_prepay(
     db: Session = Depends(get_db_tx),
     current_user: User = Depends(get_current_user),
 ) -> PaymentOut:
-    """
-    创建预支付记录（开发态）：
-    - order 必须属于当前用户，且状态为 CREATED
-    - channel: WECHAT_JSAPI / WECHAT_NATIVE
-    - 返回预支付参数（开发态生成一个占位 prepay_id）
-    """
-    # 验证订单归属与状态
-    order: Order | None = order_service.get_order_by_id_for_user(
-        db, user=current_user, order_id=body.order_id
-    )
-    if not order:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Order not found",
-        )
-    if order.status != "CREATED":
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Order status must be CREATED, got {order.status}",
-        )
-
-    try:
-        payment = pay_service.create_prepay(
-            db, order=order, channel=body.channel.value
-        )
-        return payment
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    raise HTTPException(410, "旧版预支付已停止，请从解读记录选择问题。")
 
 
 @router.post("/simulate", response_model=SimulatePaymentOut, status_code=status.HTTP_201_CREATED)
@@ -143,11 +118,15 @@ def simulate_payment(
 @router.post("/wechat/jsapi/authorize", response_model=WeChatJsapiAuthorizeOut)
 def authorize_wechat_jsapi(
     body: WeChatJsapiAuthorizeIn,
+    db: Session = Depends(get_db_tx),
     current_user: User = Depends(get_current_user),
 ):
     try:
-        return jsapi_service.authorize(user_id=current_user.id, product_code=body.product_code,
-                                       redirect_uri=body.redirect_uri)
+        check_purchase(db, current_user.id, "jsapi", body.product_code, body.conversation_id, body.expected_price_cents)
+        return jsapi_service.authorize(
+            user_id=current_user.id, product_code=body.product_code, redirect_uri=body.redirect_uri,
+            conversation_id=body.conversation_id, expected_price=body.expected_price_cents,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -162,13 +141,17 @@ def create_wechat_jsapi_checkout(
         jsapi_service.require_config()
         product_code = jsapi_service.validate_ticket(
             user_id=current_user.id, ticket=body.ticket, state=body.state,
+            conversation_id=body.conversation_id, expected_price=body.expected_price_cents,
         )
-        product = get_by_code(db, product_code, active_only=True)
-        if not product:
-            raise HTTPException(status_code=404, detail="商品不存在或已下架")
-        openid = jsapi_service.exchange_openid(body.code)
-        order = order_service._create_order(db, user=current_user, product=product)
-        payment, params = jsapi_service.create_prepay(db, order=order, openid=openid)
+        product = check_purchase(db, current_user.id, "jsapi", product_code, body.conversation_id, body.expected_price_cents, lock=True)
+        pending = pending_checkout(db, current_user.id, body.conversation_id, product, "WECHAT_JSAPI")
+        if pending:
+            order, payment = pending
+            params = jsapi_service.payment_params(payment.prepay_id)
+        else:
+            openid = jsapi_service.exchange_openid(body.code)
+            order = order_service._create_order(db, user=current_user, product=product, conversation_id=body.conversation_id)
+            payment, params = jsapi_service.create_prepay(db, order=order, openid=openid)
         return WeChatJsapiCheckoutOut(order=order, payment=payment, pay_params=params)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

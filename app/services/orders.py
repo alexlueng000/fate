@@ -50,6 +50,7 @@ def _create_order(
     *,
     user: User,
     product: Product,
+    conversation_id: int | None = None,
 ) -> Order:
     """
     核心下单逻辑：金额/币种取自 Product；状态置为 CREATED。
@@ -74,7 +75,10 @@ def _create_order(
         db.flush()  # 让唯一索引/约束在当前事务中立即生效，获得 order.id
         if product.kind == "consultation":
             from app.services.consultation_passes import prepare_order
-            prepare_order(db, order, product)
+            prepare_order(db, order, product, conversation_id)
+        elif product.kind == "report":
+            from app.services.reading_reports import prepare
+            prepare(db, order, product, conversation_id)
         return order
     except IntegrityError:
         # 可能极小概率 out_trade_no 撞唯一索引：重试一次
@@ -92,7 +96,10 @@ def _create_order(
         db.flush()
         if product.kind == "consultation":
             from app.services.consultation_passes import prepare_order
-            prepare_order(db, order, product)
+            prepare_order(db, order, product, conversation_id)
+        elif product.kind == "report":
+            from app.services.reading_reports import prepare
+            prepare(db, order, product, conversation_id)
         return order
 
 

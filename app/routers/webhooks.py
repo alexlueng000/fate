@@ -108,6 +108,8 @@ async def wechatpay_callback(request: Request, db: Session = Depends(get_db_tx))
     - dev ：跳过验签解密，直接按 body 处理（便于联调）
     成功时：标记支付成功 + 授予权益
     """
+    if PAY_MODE != "prod" and not (settings.app_env == "development" and settings.allow_simulated_payments):
+        raise HTTPException(404, "Not found")
     body_bytes = await request.body()
     payload_text = body_bytes.decode("utf-8") or "{}"
 
@@ -136,22 +138,26 @@ async def wechatpay_callback(request: Request, db: Session = Depends(get_db_tx))
                     raise HTTPException(status_code=400, detail="Invalid transaction payload")
 
                 # 找订单
-                order = db.query(Order).filter(Order.out_trade_no == str(out_trade_no)).first()  # type: ignore
+                order = db.query(Order).filter(Order.out_trade_no == str(out_trade_no)).with_for_update().first()  # type: ignore
                 if not order:
                     raise HTTPException(status_code=404, detail="Order not found")
 
+                if resource_plain.get("mchid") != settings.wechat_pay_mchid:
+                    raise HTTPException(400, "Merchant mismatch")
+                if (resource_plain.get("amount") or {}).get("currency") != order.currency:
+                    raise HTTPException(400, "Currency mismatch")
                 paid_amount = (resource_plain.get("amount") or {}).get("total")
                 if paid_amount != order.amount_cents:
                     raise HTTPException(status_code=400, detail="Payment amount mismatch")
 
-                already_paid = order.status == "PAID"
+                if order.status != "CREATED":
+                    return {"code": "SUCCESS", "message": "already processed"}
 
                 # 支付成功
                 pay_service.mark_success(db, order=order, transaction_id=str(transaction_id), raw=payload_text)
 
                 # ✅ 发放权益（套餐内含 bazi / liuyao 多类型次数）
-                if not already_paid:
-                    apply_paid_product(db, user_id=order.user_id, product=order.product, order=order, source="purchase")  # type: ignore[arg-type]
+                apply_paid_product(db, user_id=order.user_id, product=order.product, order=order, source="purchase")  # type: ignore[arg-type]
 
                 processed = True
 
@@ -167,16 +173,16 @@ async def wechatpay_callback(request: Request, db: Session = Depends(get_db_tx))
 
             processed = False
             if event_type == "TRANSACTION.SUCCESS" and out_trade_no:
-                order = db.query(Order).filter(Order.out_trade_no == str(out_trade_no)).first()  # type: ignore
+                order = db.query(Order).filter(Order.out_trade_no == str(out_trade_no)).with_for_update().first()  # type: ignore
                 if not order:
                     raise HTTPException(status_code=404, detail="Order not found")
 
-                already_paid = order.status == "PAID"
+                if order.status != "CREATED":
+                    return {"code": "SUCCESS", "message": "already processed"}
                 pay_service.mark_success(db, order=order, transaction_id=str(transaction_id), raw=payload_text)
 
                 # ✅ 发放权益（开发模式同样执行；套餐多类型次数）
-                if not already_paid:
-                    apply_paid_product(db, user_id=order.user_id, product=order.product, order=order, source="purchase")  # type: ignore[arg-type]
+                apply_paid_product(db, user_id=order.user_id, product=order.product, order=order, source="purchase")  # type: ignore[arg-type]
 
                 processed = True
 
@@ -184,6 +190,7 @@ async def wechatpay_callback(request: Request, db: Session = Depends(get_db_tx))
             return {"code": "SUCCESS", "message": "dev processed" if processed else "dev ignored"}
 
     except HTTPException as e:
+        db.rollback()
         logger.warning(
             "wechatpay_callback_failed",
             status_code=e.status_code,
@@ -205,6 +212,7 @@ async def wechatpay_callback(request: Request, db: Session = Depends(get_db_tx))
                 },
             )
     except Exception as e:
+        db.rollback()
         logger.exception("wechatpay_callback_unhandled_error", error=str(e))
         try:
             _log_webhook(db, source="WECHAT", event_type=None, payload_text=payload_text, processed=False)
@@ -222,6 +230,8 @@ async def wechatpay_refund_callback(
 ):
     """Verify, decrypt, and idempotently persist a WeChat refund notification."""
 
+    if PAY_MODE != "prod" and not (settings.app_env == "development" and settings.allow_simulated_payments):
+        raise HTTPException(404, "Not found")
     body_bytes = await request.body()
     payload_text = body_bytes.decode("utf-8") or "{}"
     headers = WxHeaders(
@@ -350,47 +360,6 @@ async def wechatpay_refund_callback(
 
 
 @router.post("/alipay", response_class=PlainTextResponse)
-async def alipay_callback(request: Request, db: Session = Depends(get_db_tx)):
-    """
-    支付宝异步通知回调：
-    - prod：需验证支付宝签名（TODO：接入支付宝 SDK）
-    - dev ：直接处理 form-data 或 JSON，便于联调
-    成功时：标记支付成功 + 发放配额
-    返回 "success" 纯文本（支付宝要求）
-    """
-    body_bytes = await request.body()
-    payload_text = body_bytes.decode("utf-8") or "{}"
-
-    try:
-        # 支付宝异步通知为 form-encoded；dev 模式也支持 JSON
-        content_type = request.headers.get("Content-Type", "")
-        if "application/json" in content_type:
-            import json
-            data = json.loads(payload_text)
-        else:
-            from urllib.parse import parse_qs
-            qs = parse_qs(payload_text)
-            data = {k: v[0] for k, v in qs.items()}
-
-        out_trade_no = data.get("out_trade_no")
-        trade_no = data.get("trade_no", "alipay_dev_txn")
-        trade_status = data.get("trade_status", "TRADE_SUCCESS")
-
-        processed = False
-        if trade_status in ("TRADE_SUCCESS", "TRADE_FINISHED") and out_trade_no:
-            order = db.query(Order).filter(Order.out_trade_no == str(out_trade_no)).first()  # type: ignore
-            if order:
-                already_paid = order.status == "PAID"
-                pay_service.mark_success(db, order=order, transaction_id=str(trade_no), raw=payload_text)
-                if not already_paid:
-                    apply_paid_product(db, user_id=order.user_id, product=order.product, order=order, source="purchase")  # type: ignore[arg-type]
-                processed = True
-
-        _log_webhook(db, source="ALIPAY", event_type=trade_status, payload_text=payload_text, processed=processed)
-        return PlainTextResponse("success")
-
-    except Exception:
-        try:
-            _log_webhook(db, source="ALIPAY", event_type=None, payload_text=payload_text, processed=False)
-        finally:
-            return PlainTextResponse("fail")
+async def alipay_callback():
+    # No approved Alipay integration or signature verification for this website.
+    raise HTTPException(404, "Not found")

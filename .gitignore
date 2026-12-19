@@ -56,3 +56,5 @@ docs/*
 !docs/chart-analysis.md
 kb_index/bazi/
 kb_index/liuyao/
+
+!docs/reading-sales.md

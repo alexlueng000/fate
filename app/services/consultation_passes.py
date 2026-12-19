@@ -25,9 +25,9 @@ def product_terms(product):
     return hours, limit
 
 
-def prepare_order(db, order, product):
+def prepare_order(db, order, product, conversation_id=None):
     hours, limit = product_terms(product)
-    db.add(ConsultationPass(order_id=order.id, user_id=order.user_id, duration_hours=hours, reply_limit=limit))
+    db.add(ConsultationPass(order_id=order.id, user_id=order.user_id, conversation_id=conversation_id, duration_hours=hours, reply_limit=limit))
     db.flush()
 
 

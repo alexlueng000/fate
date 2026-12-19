@@ -7,8 +7,8 @@ from sqlalchemy.orm import Session
 from app.db import get_db_tx
 from app.deps import get_current_user
 from app.schemas import OrderCreate, OrderOut
-from app.models import User, Order
-from app.services.orders import create_order_by_code, get_orders_by_user, get_order_by_id_for_user
+from app.models import User
+from app.services.orders import get_orders_by_user, get_order_by_id_for_user
 
 router = APIRouter(prefix="/orders", tags=["orders"])
 
@@ -19,19 +19,7 @@ def create_order(
     db: Session = Depends(get_db_tx),
     current_user: User = Depends(get_current_user),
 ) -> OrderOut:
-    """
-    创建订单：
-    - 不传 product_code 则自动使用默认单品（settings.single_product_code）
-    - 返回订单基础信息（状态为 CREATED）
-    """
-    try:
-        order: Order = create_order_by_code(
-            db, user=current_user, product_code=body.product_code, active_only=True
-        )
-        return order
-    except ValueError as e:
-        # 商品不存在或未上架
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    raise HTTPException(410, "旧版套餐已停止新购，请从解读记录选择问题。")
 
 
 @router.get("/my", response_model=list[OrderOut])

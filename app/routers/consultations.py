@@ -1,7 +1,7 @@
 """Explicit opt-in reading-pass API. Never consumes legacy quota."""
 from datetime import datetime, timedelta
 import json
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select, func
 from sqlalchemy.exc import SQLAlchemyError
@@ -12,9 +12,15 @@ from app.deps import get_current_user
 from app.models import User
 from app.models.chat import Message
 from app.models.consultation import ConsultationPass, ConsultationRequest
-from app.services import consultation_passes as passes
+from app.services import consultation_passes as passes, reading_reports
 
 router = APIRouter(prefix="/consultations", tags=["consultations"])
+
+
+@router.get("/offer")
+def reading_offer(db: Session = Depends(get_db)):
+    from app.services.reading_sales import offer
+    return offer(db)
 
 
 @router.get("/features")
@@ -38,16 +44,8 @@ def serialize(reading):
 @router.get("/catalog/products")
 def catalog(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     enabled()
-    from app.models import Product
-    result = []
-    for product in db.scalars(select(Product).where(Product.kind == "consultation", Product.active.is_(True))):
-        try:
-            hours, limit = passes.product_terms(product)
-        except ValueError:
-            continue
-        result.append({"code": product.code, "name": product.name, "price_cents": product.price_cents,
-            "duration_hours": hours, "reply_limit": limit, "description": product.description})
-    return result
+    from app.services.reading_sales import offer
+    return [item for item in offer(db)["offers"] if item["channels"]]
 
 
 @router.get("/{conversation_id}")
@@ -135,7 +133,7 @@ class MessageIn(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
 
 
-def build_messages(db, conversation, message):
+def build_messages(db, conversation, message, pass_id):
     from app.chat import utils
     from app.chat.consultation import bounded_history, consultation_context
     from app.chat.rag import retrieve_kb
@@ -159,7 +157,18 @@ def build_messages(db, conversation, message):
         if not paipan.get("four_pillars"):
             raise passes.ReadingError("原命盘信息不完整，请开始新的问题", 409)
         system = utils.build_full_system_prompt(utils.load_system_prompt_from_db(), passages, paipan=paipan)
-    return [{"role": "system", "content": system}, *consultation_context(db, conversation.task_context, history),
+    from app.services.reading_sales import QUESTIONS, first_prompt
+    from app.models import Order, Product
+    context = consultation_context(db, conversation.task_context, history)
+    first = db.scalar(select(Product.code).select_from(ConsultationPass).join(Order, Order.id == ConsultationPass.order_id)
+                      .join(Product, Product.id == Order.product_id).where(
+                          ConsultationPass.id == pass_id, ConsultationPass.replies_used == 0, Product.code.in_(QUESTIONS)))
+    if first:
+        instructions = first_prompt(db, first)
+        if not instructions:
+            raise passes.ReadingError("解读服务暂不可用，本次未扣次数。", 503)
+        context.append({"role": "system", "content": instructions})
+    return [{"role": "system", "content": system}, *context,
             *bounded_history(history), {"role": "user", "content": message}]
 
 
@@ -178,7 +187,7 @@ def send(conversation_id: int, body: MessageIn, request: Request, db: Session = 
             return sse_response(lambda: iter([sse_pack({"text": reservation.reply, "replace": True}),
                 sse_pack({'meta': {'message_id': reservation.message_id}}), sse_pack("[DONE]")]))
         reservation_id = reservation.id
-        messages = build_messages(db, passes.owned_conversation(db, user.id, conversation_id), body.message.strip())
+        messages = build_messages(db, passes.owned_conversation(db, user.id, conversation_id), body.message.strip(), body.pass_id)
         db.commit()
     except passes.ReadingError as exc:
         db.rollback()
@@ -226,3 +235,25 @@ def send(conversation_id: int, body: MessageIn, request: Request, db: Session = 
                     passes.finish(session, reservation_id)
                     session.commit()
     return sse_response(generate)
+
+
+class ReportInput(BaseModel):
+    partner_id: int | None = Field(default=None, gt=0)
+    consent: bool = False
+
+
+@router.get("/reports/my/list")
+def my_reports(conversation_id: int | None = None, db: Session = Depends(get_db),
+               user: User = Depends(get_current_user)):
+    return reading_reports.archive(db, user.id, conversation_id)
+
+
+@router.get("/reports/{order_id}")
+def report_detail(order_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    return reading_reports.detail(db, user.id, order_id)
+
+
+@router.post("/reports/{order_id}")
+def generate_report(order_id: int, body: ReportInput, tasks: BackgroundTasks,
+                    db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    return reading_reports.start(db, user.id, order_id, body, tasks)

@@ -8,25 +8,20 @@ from app.deps import get_current_user
 from app.models import User
 from app.schemas import MembershipMeOut, ProductDetailOut
 from app.services.membership_service import get_active_membership, has_video_access
-from app.services.products import list_products
 from app.services.quota import QuotaService
 
 router = APIRouter(prefix="/membership", tags=["membership"])
 
 
 @router.get("/plans", response_model=list[ProductDetailOut])
-def get_membership_plans(db: Session = Depends(get_db)) -> list[ProductDetailOut]:
-    products = list_products(db, active_only=True)
-    return sorted(
-        (p for p in products if p.kind == "subscription"),
-        key=lambda product: (product.price_cents, product.id),
-    )
+def get_membership_plans() -> list[ProductDetailOut]:
+    # Retire listings for old web clients without deactivating historical products.
+    return []
 
 
 @router.get("/topup-packages", response_model=list[ProductDetailOut])
-def get_topup_packages(db: Session = Depends(get_db)) -> list[ProductDetailOut]:
-    products = list_products(db, active_only=True)
-    return [p for p in products if p.kind == "topup"]
+def get_topup_packages() -> list[ProductDetailOut]:
+    return []
 
 
 @router.get("/me", response_model=MembershipMeOut)

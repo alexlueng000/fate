@@ -72,6 +72,8 @@ class Settings(BaseSettings):
     single_product_code: str = "REPORT_UNLOCK"
     allow_simulated_payments: bool = False
     consultation_enabled: bool = False
+    reading_native_approved: bool = False
+    reading_jsapi_approved: bool = False
     # 开发态固定 openid，配合 js_code=dev 登录
     dev_openid: str = "dev_openid"
 

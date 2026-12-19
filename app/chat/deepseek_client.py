@@ -191,13 +191,14 @@ def call_deepseek(
     *,
     thinking: Optional[bool] = None,
     require_complete: bool = False,
+    log_prompt: bool = True,
 ) -> str:
     api_key = _ensure_api_key()
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
     use_model = model or DEEPSEEK_MODEL
     caller = _get_caller()
 
-    prompt_log_path = _write_prompt_log(messages, use_model, caller)
+    prompt_log_path = _write_prompt_log(messages, use_model, caller) if log_prompt else None
 
     payload = {
         "model": use_model,

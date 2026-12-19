@@ -53,6 +53,17 @@ class JsapiTests(TestCase):
         with self.assertRaises(JWTError):
             jwt.decode(result['ticket'], self.config.jwt_secret, algorithms=['HS256'])
 
+    def test_reading_return_binds_exact_conversation(self):
+        uri = 'https://fateinsight.site/reading/42'
+        result = jsapi.authorize(user_id=7, product_code='READING', redirect_uri=uri, conversation_id=42)
+        args = dict(user_id=7, ticket=result['ticket'], state=result['state'])
+        self.assertEqual(jsapi.validate_ticket(**args, conversation_id=42), 'READING')
+        for cid in [None, 43]:
+            with self.assertRaises(ValueError):
+                jsapi.validate_ticket(**args, conversation_id=cid)
+        with self.assertRaises(ValueError):
+            jsapi.authorize(user_id=7, product_code='READING', redirect_uri=uri, conversation_id=43)
+
     def test_expired_ticket_rejected(self):
         token = jwt.encode({'sub': '7', 'nonce': 'n', 'product_code': 'PLAN',
                             'aud': 'wechat-jsapi', 'exp': int(time.time()) - 20},

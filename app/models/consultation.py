@@ -1,7 +1,8 @@
 """Order-scoped reading passes; legacy quota tables remain unchanged."""
 from datetime import datetime
 from typing import Optional
-from sqlalchemy import DateTime, Integer, String, Text, UniqueConstraint
+from sqlalchemy.dialects.mysql import MEDIUMTEXT
+from sqlalchemy import ForeignKey, JSON, DateTime, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 from app.db import Base
 
@@ -36,3 +37,13 @@ class ConsultationRequest(Base):
     message_id: Mapped[Optional[int]] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
     completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+
+
+class ReadingReport(Base):
+    __tablename__ = "reading_reports"
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"), primary_key=True)
+    conversation_id: Mapped[int] = mapped_column(Integer, index=True)
+    chart: Mapped[dict] = mapped_column(JSON)
+    token: Mapped[Optional[str]] = mapped_column(String(32))
+    started_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    body: Mapped[Optional[str]] = mapped_column(Text().with_variant(MEDIUMTEXT(), "mysql"))
