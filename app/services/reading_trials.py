@@ -65,7 +65,7 @@ def repair_deep(db):
     return {"ok": True}
 
 
-def options(db, user):
+def records_for(db, user):
     rows = db.scalars(select(Conversation).where(Conversation.user_id == user.id)
                       .order_by(Conversation.id.desc()))
     records = []
@@ -73,7 +73,11 @@ def options(db, user):
         chart = reading_reports.chart_for(c)
         if chart or c.liuyao_hexagram_id:
             records.append(dict(id=c.id, title=c.title, bazi=bool(chart), dayun=bool(chart and chart.get("dayun"))))
-    return {"records": records, "deep_error": deep_check(db)}
+    return records
+
+
+def options(db, user):
+    return {"records": records_for(db, user), "deep_error": deep_check(db)}
 
 
 def issue(db, user, code, cid):

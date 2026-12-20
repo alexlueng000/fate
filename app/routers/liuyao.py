@@ -111,6 +111,10 @@ def create_paipan(
 
     根据用户输入的问事和起卦方式，生成卦象
     """
+    return HexagramDetailResponse.model_validate(save_paipan(req, db, current_user))
+
+
+def save_paipan(req: PaipanRequest, db: Session, current_user: User):
     # 验证起卦方式
     if req.method not in ["number", "coin", "time"]:
         raise HTTPException(status_code=400, detail="起卦方式必须是 number/coin/time")
@@ -166,7 +170,7 @@ def create_paipan(
     db.add(hexagram)
     db.flush()
 
-    return HexagramDetailResponse.model_validate(hexagram)
+    return hexagram
 
 
 @router.get("/history", response_model=List[HexagramResponse])

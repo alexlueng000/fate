@@ -427,3 +427,87 @@ def test_stage_acceptance_cli(trials, monkeypatch, tmp_path):
     assert len(list(tmp_path.glob("*.md"))) == 7
     with sessions() as db:
         assert not db.scalar(select(Order))
+
+
+ENTRY = "/consultations/entry/prepare"
+BIRTH = dict(kind="birth", birth=dict(gender="female", calendar_type="solar",
+             birth_date="1990-05-18", birth_time="14:20", birth_location="上海"))
+
+
+def test_new_reading_sources_without_history(trials, monkeypatch):
+    monkeypatch.setattr("app.utils.geo_amap.geocode_city", lambda _: {"lng": 121.47})
+    from app.models.liuyao import LiuyaoHexagram
+    from app.models.profile import UserProfile
+    client, sessions, user = trials
+    monkeypatch.setattr(LiuyaoHexagram.__table__.c.id, "type", Integer())
+    with sessions.begin() as db:
+        LiuyaoHexagram.__table__.create(db.get_bind())
+        UserProfile.__table__.create(db.get_bind())
+    user.id = 9
+    assert client.get("/consultations/entry/options").json() == {"profile": None, "records": []}
+    for item in client.get("/consultations/offer").json()["offers"]:
+        code = item["code"]
+        body = dict(trial=True, source=BIRTH, code=code, price_cents=item["price_cents"])
+        if code in sales.QUESTIONS:
+            body.update(question="适合转岗吗？")
+        if code == sales.QUICK:
+            body.update(source=dict(kind="liuyao"))
+        if code == sales.PAIR:
+            body.update(partner=dict(kind="birth", birth={**BIRTH["birth"], "birth_date":"1992-10-01"}))
+            assert client.post(ENTRY, json=body).status_code == 422
+            body.update(consent=True)
+        response = client.post(ENTRY, json=body)
+        assert response.status_code == 200, response.text
+        data = response.json()
+        assert bool(data["partner_id"]) == (code == sales.PAIR)
+        with sessions() as db:
+            row = db.get(Conversation, data["conversation_id"])
+            assert row.user_id == 9 and bool(row.liuyao_hexagram_id) == (code == sales.QUICK)
+            assert db.get(Order, data["trial_order"]).status == "PREVIEW"
+    assert len(client.get("/consultations/entry/options").json()["records"]) == 8
+    with sessions() as db:
+        assert not db.scalar(select(Payment))
+        assert not db.scalar(select(UserProfile))
+
+
+def test_entry_permissions_and_rollback(trials, monkeypatch):
+    monkeypatch.setattr("app.utils.geo_amap.geocode_city", lambda _: {"lng": 121.47})
+    client, sessions, user = trials
+    body = dict(trial=True, source=BIRTH, code=sales.PAIR, price_cents=1990, consent=True,
+                partner=dict(kind="history", id=2))
+    assert client.post(ENTRY, json=body).status_code == 404
+    with sessions() as db:
+        assert len(db.scalars(select(Conversation)).all()) == 4
+    body["partner"]["id"] = 4
+    user.is_admin = False
+    assert client.post(ENTRY, json=body).status_code == 404
+    body.update(trial=False, channel="native")
+    assert client.post(ENTRY, json=body).status_code == 403
+    monkeypatch.setattr(sales, "channels", lambda: ["native"])
+    body.update(source=dict(kind="history", id=1))
+    assert client.post(ENTRY, json=body).json() == {"conversation_id": 1, "partner_id": 4}
+    with sessions() as db:
+        assert not db.scalar(select(Order))
+
+
+def test_entry_uses_own_profile_snapshot(trials):
+    from datetime import date, time
+    from app.models.profile import UserProfile
+    client, sessions, user = trials
+    with sessions.begin() as db:
+        UserProfile.__table__.create(db.get_bind())
+        chart = db.get(Conversation, 1).bazi_chart_snapshot
+        db.add(UserProfile(id=55, user_id=user.id, gender="male", calendar_type="solar",
+                           birth_date=date(1990, 1, 2), birth_time=time(13, 10),
+                           birth_location="南京", bazi_chart=chart))
+    options = client.get("/consultations/entry/options").json()
+    assert options["profile"]["birth_location"] == "南京"
+    assert "bazi_chart" not in options["profile"]
+    assert 2 not in [item["id"] for item in options["records"]]
+    body = dict(trial=True, source=dict(kind="profile", id=56), code=sales.CODE, price_cents=990, question="转岗？")
+    assert client.post(ENTRY, json=body).status_code == 409
+    body["source"]["id"] = 55
+    cid = client.post(ENTRY, json=body).json()["conversation_id"]
+    with sessions() as db:
+        assert db.get(Conversation, cid).bazi_chart_snapshot == chart
+        assert db.get(UserProfile, 55).birth_location == "南京"

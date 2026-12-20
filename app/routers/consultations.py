@@ -7,14 +7,26 @@ from sqlalchemy import select, func
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from app.config import settings
-from app.db import get_db, SessionLocal
+from app.db import get_db, get_db_tx, SessionLocal
 from app.deps import get_current_user, get_admin_user
 from app.models import User
 from app.models.chat import Message
 from app.models.consultation import ConsultationPass, ConsultationRequest
-from app.services import consultation_passes as passes, reading_reports, reading_trials
+from app.services import consultation_passes as passes, reading_reports, reading_trials, reading_entry
 
 router = APIRouter(prefix="/consultations", tags=["consultations"])
+
+
+@router.get("/entry/options")
+def entry_options(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    enabled()
+    return reading_entry.options(db, user)
+
+
+@router.post("/entry/prepare")
+def prepare_entry(body: reading_entry.Entry, db: Session = Depends(get_db_tx), user: User = Depends(get_current_user)):
+    enabled()
+    return reading_entry.prepare(db, user, body)
 
 
 @router.get("/offer")
