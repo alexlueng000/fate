@@ -10,6 +10,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from ..db import get_db
+from app.services import reading_prompts, reading_sales, reading_evidence
 from ..deps import get_admin_user
 from ..chat.utils import clear_prompt_cache
 
@@ -268,3 +269,71 @@ async def admin_rollback_config(
 
     await invalidate_cache(r, key)
     return {"ok": True, "key": key, "version": new_version}
+
+
+# Separate from general config: fixed product allowlist, editor attribution, optimistic writes.
+
+
+class ReadingPromptUpdate(BaseModel):
+    expected_version: int = Field(ge=1)
+    content: str = Field(max_length=12000)
+    guidance: str = Field(max_length=4000)
+    keywords: str = Field(max_length=200)
+    followup: str = Field(default="", max_length=4000)
+    comment: str = Field(default="", max_length=255)
+
+
+def reading_key(code):
+    if code not in reading_sales.CODES:
+        raise HTTPException(404, "未知服务")
+    return reading_sales.prompt_key(code)
+
+
+@router.get("/reading-prompts/{code}")
+def reading_prompt(code: str, db: Session = Depends(get_db)):
+    key = reading_key(code)
+    version, current = reading_prompts.current(db, code)
+    if not version:
+        raise HTTPException(404, "请先初始化该商品的提示词并确认已启用")
+    rows = db.execute(text("SELECT version,created_at,editor_id,comment FROM app_config_revisions "
+                           "WHERE cfg_key=:key ORDER BY version DESC LIMIT 30"), {"key": key}).mappings()
+    revisions = [dict(r) for r in rows]
+    from app.models import Product
+    product = db.query(Product).filter_by(code=code).first()
+    return dict(version=version, current=current, recommended=reading_prompts.defaults()[code],
+                sections=(product.features or {}).get("sections", []) if product else [],
+                limits=reading_prompts.LIMITS.get(code), revisions=revisions)
+
+
+@router.post("/reading-prompts/{code}")
+def edit_reading_prompt(code: str, body: ReadingPromptUpdate, db: Session = Depends(get_db),
+                        admin=Depends(get_admin_user)):
+    reading_key(code)
+    config = {k: v.strip() for k, v in body.model_dump().items() if k in ("content", "guidance", "keywords", "followup")}
+    if code not in reading_sales.QUESTIONS:
+        config.pop("followup")
+    version = reading_prompts.publish(db, code, body.expected_version, {**config, "edition": 2},
+                                      admin.id, body.comment.strip() or "更新付费解读提示词")
+    db.commit()
+    return {"version": version}
+
+
+@router.post("/reading-prompts/{code}/restore/{version}")
+def restore_reading_prompt(code: str, version: int, expected_version: int = Query(ge=1),
+                           db: Session = Depends(get_db), admin=Depends(get_admin_user)):
+    revision = fetch_revision(db, reading_key(code), version)
+    if not revision:
+        raise HTTPException(404, "找不到该历史版本")
+    new = reading_prompts.publish(db, code, expected_version, revision["value_json"],
+                                  admin.id, f"恢复 v{version}")
+    db.commit()
+    return {"version": new}
+
+
+@router.get("/reading-prompts/{code}/preview")
+def preview_retrieval(code: str, keywords: str = Query(min_length=1, max_length=200),
+                      kind: Literal["bazi", "liuyao"] = "bazi"):
+    reading_key(code)
+    if code in reading_sales.REPORTS and kind != "bazi":
+        raise HTTPException(422, "此报告仅使用八字知识库")
+    return {"passages": reading_evidence.passages(keywords, kind)}

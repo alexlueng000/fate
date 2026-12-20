@@ -147,6 +147,8 @@ def format_dayun(dy: List[Dict[str, Any]]) -> str:
     """Format ten-year dayun (大运) cycles for display in prompt."""
     lines = []
     for item in dy:
+        if not isinstance(item, dict) or not item.get("pillar") or "start_year" not in item or "age" not in item:
+            continue
         pillar = "".join(item["pillar"])
         lines.append(f"- 起始年龄 {item['age']}，起运年 {item['start_year']}，大运 {pillar}")
     return "\n".join(lines)

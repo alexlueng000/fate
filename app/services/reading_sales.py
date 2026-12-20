@@ -45,8 +45,12 @@ REPORTS = ("REPORT_CAREER_V1", "REPORT_LOVE_V1", PAIR, "REPORT_YEAR_2027", "REPO
 CODES = (*QUESTIONS, *REPORTS)
 
 
+def prompt_key(code):
+    return "reading_first_prompt" if code == CODE else code.lower() + "_prompt"
+
+
 def first_prompt(db, code=CODE):
-    key = "reading_first_prompt" if code == CODE else code.lower() + "_prompt"
+    key = prompt_key(code)
     value = db.scalar(text(
         "SELECT value_json FROM app_config WHERE cfg_key=:key "
         "AND is_active=1 ORDER BY version DESC LIMIT 1"), {"key": key})

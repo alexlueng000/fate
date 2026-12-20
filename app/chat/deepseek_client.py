@@ -302,6 +302,7 @@ def call_deepseek_stream(
     *,
     thinking: Optional[bool] = None,
     require_complete: bool = False,
+    log_prompt: bool = True,
 ) -> Iterator[str]:
     """
     Yield incremental content from DeepSeek's OpenAI-compatible SSE response.
@@ -312,7 +313,7 @@ def call_deepseek_stream(
     use_model = model or DEEPSEEK_MODEL
     caller = _get_caller()
 
-    prompt_log_path = _write_prompt_log(messages, use_model, caller)
+    prompt_log_path = _write_prompt_log(messages, use_model, caller) if log_prompt else None
 
     payload = {
         "model": use_model,

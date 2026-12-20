@@ -147,18 +147,39 @@ class MessageIn(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
 
 
-def build_messages(db, conversation, message, pass_id):
+def build_messages(db, conversation, message, pass_id, quality=None):
     from app.chat import utils
     from app.chat.consultation import bounded_history, consultation_context
-    from app.chat.rag import retrieve_kb
+    from app.services import reading_evidence, reading_prompts
+    from app.services.reading_sales import QUESTIONS
+    from app.models import Order, Product
     from app.liuyao.prompts import build_system_prompt
     from app.models.liuyao import LiuyaoHexagram
     rows = db.scalars(select(Message).where(Message.conversation_id == conversation.id).order_by(Message.id)).all()
     history = [{"role": m.role, "content": m.content} for m in rows if m.role in ("user", "assistant")]
     kind = "liuyao" if conversation.liuyao_hexagram_id else "bazi"
-    try:
-        passages = retrieve_kb(message, kb_type=kind)
-    except Exception:
+    selected = db.execute(select(Product.code, ConsultationPass.replies_used).select_from(ConsultationPass)
+        .join(Order, Order.id == ConsultationPass.order_id).join(Product, Product.id == Order.product_id)
+        .where(ConsultationPass.id == pass_id, Product.code.in_(QUESTIONS))).first()
+    config = reading_prompts.current(db, selected.code)[1] if selected else {}
+    if selected and not config.get("content"):
+        raise passes.ReadingError("解读服务暂不可用，本次未扣次数。", 503)
+    modern = config.get("edition") == 2
+    references = {}
+    hint = ""
+    if modern and kind == "bazi":
+        chart = conversation.bazi_chart_snapshot or {}
+        try:
+            facts = reading_evidence.chart_facts(chart.get("mingpan", chart))
+            references["命盘依据"] = facts
+            hint = reading_evidence.query_hint(facts)
+        except (ValueError, KeyError, TypeError):
+            pass
+    passages = reading_evidence.passages(f"{config.get('keywords', '')} {hint} {message}", kind, 3)
+    if modern:
+        if quality is not None:
+            quality.update(code=selected.code, followup=bool(selected.replies_used), sources=len(passages))
+        references["知识摘录"] = passages
         passages = []
     if kind == "liuyao":
         hexagram = db.get(LiuyaoHexagram, conversation.liuyao_hexagram_id)
@@ -171,17 +192,13 @@ def build_messages(db, conversation, message, pass_id):
         if not paipan.get("four_pillars"):
             raise passes.ReadingError("原命盘信息不完整，请开始新的问题", 409)
         system = utils.build_full_system_prompt(utils.load_system_prompt_from_db(), passages, paipan=paipan)
-    from app.services.reading_sales import QUESTIONS, first_prompt
-    from app.models import Order, Product
     context = consultation_context(db, conversation.task_context, history)
-    first = db.scalar(select(Product.code).select_from(ConsultationPass).join(Order, Order.id == ConsultationPass.order_id)
-                      .join(Product, Product.id == Order.product_id).where(
-                          ConsultationPass.id == pass_id, ConsultationPass.replies_used == 0, Product.code.in_(QUESTIONS)))
-    if first:
-        instructions = first_prompt(db, first)
-        if not instructions:
-            raise passes.ReadingError("解读服务暂不可用，本次未扣次数。", 503)
-        context.append({"role": "system", "content": instructions})
+    if modern:
+        instructions = config["followup"] if selected.replies_used else config["content"]
+        context.append({"role": "system", "content": config["guidance"] + "\n" + instructions})
+        context.append({"role": "user", "content": json.dumps(references, ensure_ascii=False)})
+    elif selected and not selected.replies_used:
+        context.append({"role": "system", "content": config["content"]})
     return [{"role": "system", "content": system}, *context,
             *bounded_history(history), {"role": "user", "content": message}]
 
@@ -201,7 +218,9 @@ def send(conversation_id: int, body: MessageIn, request: Request, db: Session = 
             return sse_response(lambda: iter([sse_pack({"text": reservation.reply, "replace": True}),
                 sse_pack({'meta': {'message_id': reservation.message_id}}), sse_pack("[DONE]")]))
         reservation_id = reservation.id
-        messages = build_messages(db, passes.owned_conversation(db, user.id, conversation_id), body.message.strip(), body.pass_id)
+        quality = {}
+        messages = build_messages(db, passes.owned_conversation(db, user.id, conversation_id),
+                                  body.message.strip(), body.pass_id, quality)
         db.commit()
     except passes.ReadingError as exc:
         db.rollback()
@@ -215,12 +234,15 @@ def send(conversation_id: int, body: MessageIn, request: Request, db: Session = 
         normalizer = IncrementalNormalizer(normalize_interval=50)
         try:
             set_caller("consultation_pass")
-            for delta in call_deepseek_stream(messages, require_complete=True):
+            for delta in call_deepseek_stream(messages, require_complete=True, log_prompt=False):
                 if delta:
                     clean = normalizer.append(delta)
                     if clean:
                         yield sse_pack({"text": clean, "replace": True})
             final = normalizer.finalize().strip()
+            from app.services.reading_prompts import valid_answer
+            if quality and not valid_answer(final, **quality):
+                raise ValueError("reading quality check failed")
             with SessionLocal() as session:
                 completed = passes.finish(session, reservation_id, final)
                 session.commit()
@@ -252,6 +274,7 @@ def send(conversation_id: int, body: MessageIn, request: Request, db: Session = 
 
 
 class ReportInput(BaseModel):
+    focus: str = Field(default="", max_length=500)
     partner_id: int | None = Field(default=None, gt=0)
     consent: bool = False
 
