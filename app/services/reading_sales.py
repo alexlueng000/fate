@@ -103,9 +103,7 @@ def offer(db):
     return {**default, "offers": items}
 
 
-def check_purchase(db, user_id, channel, code, cid, expected_price, *, lock=False):
-    if channel not in channels() or code not in CODES:
-        raise HTTPException(403, "该服务暂未开放购买，不影响已有权益。")
+def purchase_source(db, user_id, cid, *, lock):
     if not cid:
         raise HTTPException(422, "请先选择要解读的问题。")
     try:
@@ -121,16 +119,27 @@ def check_purchase(db, user_id, channel, code, cid, expected_price, *, lock=Fals
         source = isinstance(source, dict) and source.get("four_pillars")
     if not source:
         raise HTTPException(409, "原始命盘或卦象不完整，请先重新排盘。")
+    return conversation
+
+
+def validate_report_source(db, user_id, conversation, code):
+    from app.services.reading_reports import chart_for, partners
+    chart = chart_for(conversation)
+    if not chart or (code == "REPORT_BOOK_V1" and not chart.get("dayun")):
+        raise HTTPException(409, "请先选择包含完整排盘信息的八字记录。")
+    if code == PAIR and not partners(db, user_id, conversation.id):
+        raise HTTPException(409, "请先经对方同意，保存另一份八字记录。")
+
+
+def check_purchase(db, user_id, channel, code, cid, expected_price, *, lock=False):
+    if channel not in channels() or code not in CODES:
+        raise HTTPException(403, "该服务暂未开放购买，不影响已有权益。")
+    conversation = purchase_source(db, user_id, cid, lock=lock)
     product = listed_product(db, code, lock=lock)
     if not product or product.price_cents != expected_price:
         raise HTTPException(409, "商品已调整，请刷新后再试。")
     if code in REPORTS:
-        from app.services.reading_reports import chart_for, partners
-        chart = chart_for(conversation)
-        if not chart or (code == "REPORT_BOOK_V1" and not chart.get("dayun")):
-            raise HTTPException(409, "请先选择包含完整排盘信息的八字记录。")
-        if code == PAIR and not partners(db, user_id, cid):
-            raise HTTPException(409, "请先经对方同意，保存另一份八字记录。")
+        validate_report_source(db, user_id, conversation, code)
         if db.scalar(select(Order.id).join(ReadingReport).where(
                 Order.user_id == user_id, Order.product_id == product.id, Order.status == "PAID",
                 ReadingReport.conversation_id == cid).with_for_update()):

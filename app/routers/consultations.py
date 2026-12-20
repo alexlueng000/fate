@@ -8,11 +8,11 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from app.config import settings
 from app.db import get_db, SessionLocal
-from app.deps import get_current_user
+from app.deps import get_current_user, get_admin_user
 from app.models import User
 from app.models.chat import Message
 from app.models.consultation import ConsultationPass, ConsultationRequest
-from app.services import consultation_passes as passes, reading_reports
+from app.services import consultation_passes as passes, reading_reports, reading_trials
 
 router = APIRouter(prefix="/consultations", tags=["consultations"])
 
@@ -33,12 +33,12 @@ def enabled():
         raise HTTPException(404, "Not found")
 
 
-def serialize(reading):
+def serialize(reading, *, trial=False):
     return {"id": reading.id, "order_id": reading.order_id, "conversation_id": reading.conversation_id,
         "status": reading.status, "expires_at": reading.expires_at.isoformat() + "Z" if reading.expires_at else None,
         "duration_hours": reading.duration_hours, "reply_limit": reading.reply_limit,
         "remaining": max(0, reading.reply_limit - reading.replies_used),
-        "available": passes.available(reading, datetime.utcnow()) and reading.replies_used < reading.reply_limit}
+        "available": passes.available(reading, datetime.utcnow(), trial=trial) and reading.replies_used < reading.reply_limit}
 
 
 @router.get("/catalog/products")
@@ -58,7 +58,9 @@ def status(conversation_id: int, db: Session = Depends(get_db), user: User = Dep
     readings = db.scalars(select(ConsultationPass).where(ConsultationPass.user_id == user.id,
         (ConsultationPass.conversation_id == conversation_id) | ConsultationPass.conversation_id.is_(None),
         ConsultationPass.status != "PENDING").order_by(ConsultationPass.id.desc())).all()
-    return {"conversation_id": conversation_id, "question": conversation.title, "passes": [serialize(r) for r in readings]}
+    trial = reading_trials.allowed(user)
+    return {"conversation_id": conversation_id, "question": conversation.title,
+            "passes": [serialize(r, trial=trial) for r in readings if trial or r.status != "PREVIEW"]}
 
 
 def serialize_request(db, item):
@@ -181,7 +183,7 @@ def send(conversation_id: int, body: MessageIn, request: Request, db: Session = 
     if not body.message.strip():
         raise HTTPException(422, "请输入问题")
     try:
-        reservation = passes.reserve(db, user.id, conversation_id, body.pass_id, body.request_key, body.message.strip())
+        reservation = passes.reserve(db, user.id, conversation_id, body.pass_id, body.request_key, body.message.strip(), trial=reading_trials.allowed(user))
         if reservation.status == "SUCCEEDED":
             serialize_request(db, reservation)
             return sse_response(lambda: iter([sse_pack({"text": reservation.reply, "replace": True}),
@@ -245,15 +247,37 @@ class ReportInput(BaseModel):
 @router.get("/reports/my/list")
 def my_reports(conversation_id: int | None = None, db: Session = Depends(get_db),
                user: User = Depends(get_current_user)):
-    return reading_reports.archive(db, user.id, conversation_id)
+    return reading_reports.archive(db, user.id, conversation_id, trial=reading_trials.allowed(user))
 
 
 @router.get("/reports/{order_id}")
 def report_detail(order_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    return reading_reports.detail(db, user.id, order_id)
+    return reading_reports.detail(db, user.id, order_id, trial=reading_trials.allowed(user))
 
 
 @router.post("/reports/{order_id}")
 def generate_report(order_id: int, body: ReportInput, tasks: BackgroundTasks,
                     db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    return reading_reports.start(db, user.id, order_id, body, tasks)
+    return reading_reports.start(db, user.id, order_id, body, tasks, trial=reading_trials.allowed(user))
+
+
+class TrialIn(BaseModel):
+    product_code: str = Field(max_length=50)
+    conversation_id: int = Field(gt=0)
+
+
+@router.get("/admin/trials")
+def trial_options(db: Session = Depends(get_db), user: User = Depends(get_admin_user)):
+    reading_trials.ensure_allowed(user)
+    return reading_trials.options(db, user)
+
+
+@router.post("/admin/trials")
+def grant_trial(body: TrialIn, db: Session = Depends(get_db), user: User = Depends(get_admin_user)):
+    return reading_trials.issue(db, user, body.product_code, body.conversation_id)
+
+
+@router.post("/admin/trials/repair-deep")
+def repair_deep(db: Session = Depends(get_db), user: User = Depends(get_admin_user)):
+    reading_trials.ensure_allowed(user)
+    return reading_trials.repair_deep(db)

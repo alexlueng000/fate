@@ -69,8 +69,9 @@ def owned_conversation(db, user_id, conversation_id, lock=False):
     return conversation
 
 
-def available(reading, now):
-    return reading.status == "ACTIVE" and reading.expires_at is not None and now < reading.expires_at
+def available(reading, now, *, trial=False):
+    valid = reading.status == "ACTIVE" or (trial and reading.status == "PREVIEW")
+    return valid and reading.expires_at is not None and now < reading.expires_at
 
 
 def current_message_id(db, conversation_id):
@@ -93,12 +94,14 @@ def bind(db, user_id, pass_id, conversation_id, now=None):
     return reading
 
 
-def reserve(db, user_id, conversation_id, pass_id, request_key, message, now=None):
+def reserve(db, user_id, conversation_id, pass_id, request_key, message, now=None, *, trial=False):
     now = now or datetime.utcnow()
     owned_conversation(db, user_id, conversation_id, lock=True)
     reading = db.scalar(select(ConsultationPass).where(ConsultationPass.id == pass_id, ConsultationPass.user_id == user_id).with_for_update().execution_options(populate_existing=True))
     if not reading or reading.conversation_id != conversation_id:
         raise ReadingError("请先将解读权益用于当前问题", 403)
+    if reading.status == "PREVIEW" and not trial:
+        raise ReadingError("管理员体验已关闭", 403)
     digest = hashlib.sha256(message.encode()).hexdigest()
     previous = db.scalar(select(ConsultationRequest).where(ConsultationRequest.user_id == user_id, ConsultationRequest.request_key == request_key)
                          .with_for_update().execution_options(populate_existing=True))
@@ -109,7 +112,7 @@ def reserve(db, user_id, conversation_id, pass_id, request_key, message, now=Non
             return previous
         if previous.status == "PENDING" and previous.created_at > now - timedelta(minutes=15):
             raise ReadingError("这条解读仍在生成，请稍候")
-    if not available(reading, now) or reading.replies_used >= reading.reply_limit:
+    if not available(reading, now, trial=trial) or reading.replies_used >= reading.reply_limit:
         raise ReadingError("本次权益已到期或回复额度已用完；历史内容仍可查看", 402)
     pending = db.scalars(select(ConsultationRequest).where(ConsultationRequest.conversation_id == conversation_id, ConsultationRequest.status == "PENDING")
                          .with_for_update().execution_options(populate_existing=True)).all()
@@ -140,7 +143,7 @@ def finish(db, request_id, reply=None, now=None):
         return reservation.status == "SUCCEEDED"
     now = now or datetime.utcnow()
     latest = current_message_id(db, conversation.id)
-    if (not reply or not reply.strip() or reading.status != "ACTIVE" or reservation.created_at <= now - timedelta(minutes=15)
+    if (not reply or not reply.strip() or reading.status not in ("ACTIVE", "PREVIEW") or reservation.created_at <= now - timedelta(minutes=15)
             or hashlib.sha256(reservation.user_message.encode()).hexdigest() != reservation.input_hash
             or reservation.baseline_message_id is None or reservation.baseline_message_id != latest):
         reservation.status = "FAILED"

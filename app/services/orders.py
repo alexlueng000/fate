@@ -141,7 +141,7 @@ def get_orders_by_user(
     """
     查询当前用户的订单列表，可按状态过滤。
     """
-    stmt = select(Order).where(Order.user_id == user.id)
+    stmt = select(Order).where(Order.user_id == user.id, Order.status != "PREVIEW")
     if status:
         stmt = stmt.where(Order.status == status)
     stmt = stmt.order_by(Order.id.desc()).offset(offset).limit(limit)
@@ -154,5 +154,5 @@ def get_order_by_id_for_user(
     """
     读取用户自己的某一笔订单（越权保护）。
     """
-    stmt = select(Order).where(Order.id == order_id, Order.user_id == user.id)
+    stmt = select(Order).where(Order.id == order_id, Order.user_id == user.id, Order.status != "PREVIEW")
     return db.execute(stmt).scalars().first()

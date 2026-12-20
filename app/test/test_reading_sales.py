@@ -275,3 +275,155 @@ def test_tier_delivery(tiers, monkeypatch, code):
         refund = SimpleNamespace(order=db.get(Order, oid), status="SUCCESS")
         assert refunds.finalize_successful_refund(db, refund=refund)
     assert client.get(url).status_code == 404
+
+
+TRIAL_URL = "/consultations/admin/trials"
+
+
+@pytest.fixture
+def trials(tiers, monkeypatch):
+    from app.deps import get_admin_user
+    from app.models.consultation import ConsultationRequest
+    client, sessions, _ = tiers
+    # Exercise the real admin dependency and switch roles between requests.
+    del client.app.dependency_overrides[get_admin_user]
+    user = SimpleNamespace(id=1, is_admin=True)
+    client.app.dependency_overrides[get_current_user] = lambda: user
+    monkeypatch.setattr(settings, "app_env", "stage")
+    monkeypatch.setattr(settings, "reading_admin_trials", True)
+    monkeypatch.setattr(settings, "database_url", "mysql+pymysql://localhost/fate_stage")
+    with sessions() as db:
+        ConsultationRequest.__table__.create(db.get_bind())
+    return client, sessions, user
+
+
+def test_stage_only_and_admin_only(trials, monkeypatch):
+    client, sessions, user = trials
+    body = {"conversation_id": 1, "product_code": sales.QUICK}
+    assert client.get(TRIAL_URL).status_code == 200
+    assert client.post(TRIAL_URL, json={**body, "conversation_id": 2}).status_code == 404
+    assert client.post(TRIAL_URL, json={**body, "conversation_id": 3}).status_code == 409
+    assert client.post(TRIAL_URL, json={**body, "product_code": "subscription"}).status_code == 422
+    for key, value in (("app_env", "production"), ("app_env", "development"),
+                       ("reading_admin_trials", False), ("consultation_enabled", False),
+                       ("database_url", "mysql+pymysql://localhost/fate")):
+        with monkeypatch.context() as ctx:
+            ctx.setattr(settings, key, value)
+            assert client.get(TRIAL_URL).status_code == 404
+            assert client.post(TRIAL_URL, json=body).status_code == 404
+            assert client.post(TRIAL_URL + "/repair-deep").status_code == 404
+    user.is_admin = False
+    assert client.get(TRIAL_URL).status_code == 403
+    assert client.post(TRIAL_URL, json=body).status_code == 403
+    assert client.post(TRIAL_URL + "/repair-deep").status_code == 403
+    with sessions() as db:
+        assert not db.scalar(select(Order))
+
+
+def test_stage_repair_deep(trials):
+    client, sessions, _ = trials
+    with sessions.begin() as db:
+        db.execute(text("DELETE FROM products WHERE code='READING_24H_V1'"))
+    assert client.get(TRIAL_URL).json()["deep_error"]
+    assert len(client.get("/consultations/offer").json()["offers"]) == 6
+    assert client.post(TRIAL_URL + "/repair-deep").status_code == 200
+    assert len(client.get("/consultations/offer").json()["offers"]) == 7
+    with sessions.begin() as db:
+        product = sales.listed_product(db)
+        assert product.price_cents == 990
+        product.price_cents = 1290
+        product.features = {"consultation": {"reply_limit": 5}, "other": True}
+    for _ in range(2):
+        assert client.post(TRIAL_URL + "/repair-deep").status_code == 200
+    with sessions() as db:
+        product = sales.listed_product(db)
+        assert product.price_cents == 1290 and product.features["other"]
+
+
+def test_stage_experience_all_products(trials, monkeypatch):
+    from app.services import reading_reports
+    from app.models.consultation import ConsultationRequest
+    client, sessions, user = trials
+    assert {r["id"] for r in client.get(TRIAL_URL).json()["records"]} == {1, 4}
+    monkeypatch.setattr(consultations, "SessionLocal", sessions)
+    monkeypatch.setattr("app.chat.utils.load_system_prompt_from_db", lambda: "configured")
+    monkeypatch.setattr("app.chat.utils.build_full_system_prompt", lambda *a, **kw: "configured")
+    monkeypatch.setattr("app.chat.rag.retrieve_kb", lambda *a, **kw: [])
+    calls = []
+    def stream(messages, **kwargs):
+        calls.append(messages)
+        yield "这是已保存的回答。"
+    monkeypatch.setattr("app.chat.deepseek_client.call_deepseek_stream", stream)
+    for code in sales.CODES:
+        body = {"conversation_id": 1, "product_code": code, "amount_cents": 999, "user_id": 2}
+        response = client.post(TRIAL_URL, json=body)
+        assert response.status_code == 200, response.text
+        item = response.json()
+        assert client.post(TRIAL_URL, json=body).json() == item
+        assert client.get(f"/orders/{item['order_id']}").status_code == 404
+        if code in sales.QUESTIONS:
+            request = dict(pass_id=item["pass_id"], message="请帮我分析职业方向", request_key="trial_" + code)
+            user.is_admin = False
+            assert client.post("/consultations/1/messages", json=request).status_code == 403
+            user.is_admin = True
+            reply = client.post("/consultations/1/messages", json=request)
+            assert "[DONE]" in reply.text, reply.text
+            expected = "简明解读" if code == sales.QUICK else "test-instructions"
+            assert any(m["role"] == "system" and expected in m["content"] for m in calls[-1])
+            assert "[DONE]" in client.post("/consultations/1/messages", json=request).text
+            continue
+        path = f"/consultations/reports/{item['order_id']}"
+        with sessions() as db:
+            sections = sales.listed_product(db, code).features["sections"]
+        def provider(messages, **kwargs):
+            calls.append(messages)
+            return "\n".join("### " + s + "\n" + "根据命盘进行具体分析。" * 10 for s in sections)
+        monkeypatch.setattr(reading_reports, "call_deepseek", provider)
+        data = {}
+        if code == sales.PAIR:
+            assert client.post(path, json={}).status_code == 422
+            data = {"partner_id": 4, "consent": True}
+        assert client.post(path, json=data).status_code == 200
+        assert client.get(path).json()["status"] == "READY"
+        assert client.post(path, json=data).json()["status"] == "READY"
+        user.is_admin = False
+        assert client.get(path).status_code == 404
+        assert client.post(path, json=data).status_code == 404
+        user.is_admin = True
+    assert len(calls) == 7
+    assert sorted(p["remaining"] for p in client.get("/consultations/1").json()["passes"]) == [2, 5]
+    assert len(client.get("/consultations/reports/my/list").json()) == 5
+    assert client.get("/orders/my").json() == []
+    with sessions() as db:
+        assert [(o.status, o.amount_cents) for o in db.scalars(select(Order))] == [("PREVIEW", 0)] * 7
+        assert not db.scalar(select(Payment))
+        assert len(db.scalars(select(ConsultationRequest)).all()) == 2
+    user.is_admin = False
+    assert not client.get("/consultations/reports/my/list").json()
+    assert not client.get("/consultations/1").json()["passes"]
+
+
+def test_stage_acceptance_cli(trials, monkeypatch, tmp_path):
+    from scripts import check_stage_readings as verifier
+    from app.services import reading_reports
+    from app.chat import rag
+    import sys
+    _, sessions, _ = trials
+    monkeypatch.setattr(verifier, "SessionLocal", sessions)
+    monkeypatch.setattr(sys, "argv", ["check_stage_readings.py"])
+    assert verifier.main() == 0
+    monkeypatch.setattr(verifier.tempfile, "mkdtemp", lambda **kw: str(tmp_path))
+    monkeypatch.setattr(verifier.utils, "load_system_prompt_from_db", lambda: "test")
+    monkeypatch.setattr(rag, "retrieve_kb", lambda *a, **kw: [])
+    monkeypatch.setattr(verifier.deepseek_client, "call_deepseek_stream", lambda messages, **kw: [
+        "建议" * 40 if "简明解读" in messages[1]["content"] else "### 核心观察\n### 分析依据\n### 现实建议"])
+    def mock_report(prompt, data):
+        with sessions() as db:
+            product = next(sales.listed_product(db, c) for c in sales.REPORTS if sales.first_prompt(db, c) == prompt)
+            return "\n".join("### " + s + "\n" + "依据" * 42 for s in product.features["sections"])
+    monkeypatch.setattr(reading_reports, "request_report", mock_report)
+    monkeypatch.setattr(sys, "argv", ["check_stage_readings.py", "--live"])
+    assert verifier.main() == 0
+    assert len(list(tmp_path.glob("*.md"))) == 7
+    with sessions() as db:
+        assert not db.scalar(select(Order))

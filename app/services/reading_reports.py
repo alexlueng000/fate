@@ -40,14 +40,14 @@ def prepare(db, order, product, cid):
     db.flush()
 
 
-def paid(uid):
+def accessible(uid, trial=False):
     return (select(ReadingReport, Product).join(Order, Order.id == ReadingReport.order_id)
             .join(Product, Product.id == Order.product_id)
-            .where(Order.user_id == uid, Order.status == "PAID", Product.kind == "report"))
+            .where(Order.user_id == uid, Order.status.in_(("PAID", "PREVIEW") if trial else ("PAID",)), Product.kind == "report"))
 
 
-def find(db, uid, oid, lock=False):
-    query = paid(uid).where(Order.id == oid)
+def find(db, uid, oid, lock=False, *, trial=False):
+    query = accessible(uid, trial).where(Order.id == oid)
     row = db.execute(query.with_for_update().execution_options(populate_existing=True) if lock else query).first()
     if not row:
         raise HTTPException(404, "未找到可用的已支付报告")
@@ -62,24 +62,24 @@ def state(report):
     return "RETRY" if report.started_at else "NEW"
 
 
-def archive(db, uid, cid):
-    query = paid(uid).options(defer(ReadingReport.chart)).order_by(Order.id.desc())
+def archive(db, uid, cid, *, trial=False):
+    query = accessible(uid, trial).add_columns(Order.status).options(defer(ReadingReport.chart)).order_by(Order.id.desc())
     if cid:
         query = query.where(ReadingReport.conversation_id == cid)
-    return [dict(order_id=r.order_id, code=p.code, name=p.name, status=state(r),
-                 conversation_id=r.conversation_id) for r, p in db.execute(query)]
+    return [dict(order_id=r.order_id, trial=status == "PREVIEW", code=p.code, name=p.name, status=state(r),
+                 conversation_id=r.conversation_id) for r, p, status in db.execute(query)]
 
 
-def detail(db, uid, oid):
-    report, product = find(db, uid, oid)
+def detail(db, uid, oid, *, trial=False):
+    report, product = find(db, uid, oid, trial=trial)
     result = {"status": state(report), "body": report.body}
     if product.code == PAIR and result["status"] in ("NEW", "RETRY"):
         result["partners"] = partners(db, uid, report.conversation_id)
     return result
 
 
-def start(db, uid, oid, request, tasks):
-    report, product = find(db, uid, oid, lock=True)
+def start(db, uid, oid, request, tasks, *, trial=False):
+    report, product = find(db, uid, oid, lock=True, trial=trial)
     if state(report) in ("READY", "RUNNING"):
         return {"status": state(report)}
     prompt = first_prompt(db, product.code)
@@ -99,25 +99,34 @@ def start(db, uid, oid, request, tasks):
     sections = product.features["sections"]
     engine = db.get_bind()
     db.commit()
-    tasks.add_task(generate, engine, uid, oid, token, prompt, data, sections)
+    tasks.add_task(generate, engine, uid, oid, token, prompt, data, sections, trial)
     return {"status": "RUNNING"}
 
 
-def generate(engine, uid, oid, token, prompt, data, sections):
+def request_report(prompt, data):
+    result = call_deepseek([{"role": "system", "content": prompt},
+                            {"role": "user", "content": json.dumps(data, ensure_ascii=False)}],
+                           thinking=False, require_complete=True, log_prompt=False).strip()
+    return result
+
+
+def complete_report(result, sections):
+    chunks = re.split(r"^###\s+([^\n]+)$", result, flags=re.MULTILINE)
+    return ([s.strip() for s in chunks[1::2]] == sections
+            and all(len(part.strip()) >= 40 for part in chunks[2::2]))
+
+
+def generate(engine, uid, oid, token, prompt, data, sections, trial):
     body = None
     try:
-        result = call_deepseek([{"role": "system", "content": prompt},
-                                {"role": "user", "content": json.dumps(data, ensure_ascii=False)}],
-                               thinking=False, require_complete=True, log_prompt=False).strip()
-        chunks = re.split(r"^###\s+([^\n]+)$", result, flags=re.MULTILINE)
-        if ([s.strip() for s in chunks[1::2]] == sections
-                and all(len(part.strip()) >= 40 for part in chunks[2::2])):
+        result = request_report(prompt, data)
+        if complete_report(result, sections):
             body = result
     except Exception:
         # Provider failures are retryable. Never log chart data or provider responses.
         pass
     with Session(engine) as db, db.begin():
-        row = db.execute(paid(uid).where(Order.id == oid).with_for_update()).first()
+        row = db.execute(accessible(uid, trial).where(Order.id == oid).with_for_update()).first()
         if row and row[0].token == token:
             row[0].body = body
             row[0].token = None

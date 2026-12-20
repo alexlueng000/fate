@@ -36,6 +36,12 @@
 
 未开通时，定价页提供样例和非交易意向反馈，后端不允许创建真实新订单。用户点击“我对这项服务感兴趣”仅提交 `reading_offer_interest`，不能记作成交。展示事件为 `reading_offer_view`，查看来源用 `pricing_view`。真实购买看服务端订单、退款、权益和已保存的回答。前端 `reading_payment_confirmed` 只作辅助。
 
+## Stage 旧库报错 1265
+
+先执行 `SELECT DATABASE();` 和 `SHOW FULL COLUMNS FROM products LIKE 'kind';`。如果旧 ENUM 缺少 consultation 或 report，在备份后从后端根目录进入 MySQL，选中 fate_stage，执行 `source scripts/2026-12-19_stage_product_kind.sql`。该脚本只对 fate_stage 的常规 ENUM 追加缺失值，保留原枚举顺序与默认值。若出现 STOP、ERROR 或字段仍不支持两个值，停止并检查 `SHOW CREATE TABLE products`。不要关闭严格模式。
+
+确认字段支持两种类型后，按下方顺序重跑两份商品脚本。即使商品插入失败，MySQL 客户端也可能已执行后续提示词插入。脚本会跳过已有编码及配置键，无需删表或清空提示词。
+
 ## 预发布顺序
 
 1. 核对旧库的 products、conversations、app_config、订单、权益和退款结构。尤其确认 products.kind、period、features 以及 conversations.task_context 已存在。先用备份副本验证 MySQL 列类型、外键及并发。
@@ -48,3 +54,42 @@
 ## 已验证与未验证
 
 本地使用隔离 SQLite、模拟微信服务和浏览器演示数据验证，未连接生产数据库、真实支付或真实模型。SQL 在 SQLite 测试中验证重复执行保留已调价格，不能代替 MySQL 环境验收。因两家支付申请均未通过，本次未开通任何收款渠道。
+
+## Stage 管理员免费体验
+
+只在测试服务器启用。核对后端 .env 的 DATABASE_URL 指向 fate_stage，保留原连接凭据，设置以下变量后重启 Python 进程。无需前端公开环境开关。关闭体验时将 READING_ADMIN_TRIALS 改回 false 并重启。
+
+```dotenv
+APP_ENV=stage
+CONSULTATION_ENABLED=true
+READING_ADMIN_TRIALS=true
+READING_NATIVE_APPROVED=false
+READING_JSAPI_APPROVED=false
+ALLOW_SIMULATED_PAYMENTS=false
+```
+
+在后端项目根目录登录 MySQL，先备份测试库。以下命令逐行执行，遇到 STOP 或 ERROR 应暂停检查。前两份脚本只对 fate_stage 旧枚举追加缺少的类型，兼容现有 VARCHAR。已具备所需字段类型的库可跳过前两份。后两份不会替换已存在的商品价格和提示词。
+
+```sql
+USE fate_stage;
+SELECT DATABASE();
+source scripts/2026-12-19_stage_product_kind.sql
+source scripts/2026-12-20_stage_trials.sql
+source scripts/2026-12-19_reading_offer.sql
+source scripts/2026-12-19_reading_tiers.sql
+```
+
+使用已登录的管理员账号打开新版前端 /pricing。若深度解读缺失，点击「补齐深度解读商品及配置」可补录缺少的商品和提示词，或修复无旧额度关联的咨询商品期限及回复数。不会自动上架、重置价格、移除旧权益或覆盖停用的提示词。若提示未消失，请检查对应配置。
+
+1. 用测试资料保存两条完整八字记录，至少一条含大运。选中第一条，逐款点击「管理员免费体验」。问答可选六爻，报告只用八字。
+2. 两档问答均需手动提交首问，检查首答差异、剩余 2 或 5 次、24 小时有效期及普通额度不变。体验问答会追加到原对话，原对话历史在关闭体验后仍保留。
+3. 五款报告需点击「生成报告」，合盘另选一条记录并确认授权。到「我的权益」验证回看。相同记录重复点击会打开已有报告或未用完的体验权益。测试新内容请另选记录。
+4. 体验记录在 orders 中为 PREVIEW、金额为 0，不产生支付流水，也不计入付费订单、支付转化和退款列表。正式订单和体验权益互不抵扣。关闭开关或撤销管理员身份后无法继续发起体验、使用体验次数或打开体验报告。普通账号仍走原有页面。
+5. 在后端目录激活虚拟环境后可运行以下命令。第一条仅检查商品、提示词及合成命盘，第二条真实调用模型，可能产生费用。脚本不读用户对话，不创建订单，将七份输出写入终端打印的临时目录。结构校验不能代替人工阅读。
+
+```bash
+python scripts/check_stage_readings.py
+python scripts/check_stage_readings.py --live
+```
+
+验收时对照同一问题的简答和深度分析，检查事业与感情的案例是否切题、合盘是否同时引用两人命盘、年度是否逐月分析、完整命书是否解释大运流年。逐项检查有无凭空编造经历、宿命断言或重复套话。报告缺章节或截断时应允许原单免费重试。

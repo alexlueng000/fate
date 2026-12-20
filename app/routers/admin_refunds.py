@@ -54,6 +54,8 @@ def list_admin_orders(
         ).where(
             Refund.status == refund_status
         )
+    stmt = stmt.where(Order.status != "PREVIEW")
+    count_stmt = count_stmt.where(Order.status != "PREVIEW")
     if order_status:
         stmt = stmt.where(Order.status == order_status)
         count_stmt = count_stmt.where(Order.status == order_status)
