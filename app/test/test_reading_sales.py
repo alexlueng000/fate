@@ -12,7 +12,7 @@ from app.db import get_db, get_db_tx
 from app.deps import get_current_user
 from app.models import Order, Payment, Product, ProductGrant, WebhookLog
 from app.models.chat import Conversation, Message
-from app.models.consultation import ConsultationPass
+from app.models.consultation import ConsultationPass, ReadingEntry
 from app.routers import consultations, orders, payments, webhooks, membership, products
 from app.services import reading_sales as sales
 
@@ -21,7 +21,7 @@ from app.services import reading_sales as sales
 def shop(monkeypatch):
     engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
     monkeypatch.setattr(Order.__table__.c.id, "type", Integer())
-    for model in (Product, ProductGrant, Order, Payment, Conversation, Message, ConsultationPass, WebhookLog):
+    for model in (Product, ProductGrant, Order, Payment, Conversation, Message, ConsultationPass, ReadingEntry, WebhookLog):
         model.__table__.create(engine)
     sessions = sessionmaker(engine)
     with sessions.begin() as db:
@@ -201,16 +201,16 @@ def tiers(shop, monkeypatch):
 def test_all_admin_prices_preserved_and_visible_while_closed(tiers, monkeypatch):
     client, sessions, seed = tiers
     items = client.get("/consultations/offer").json()["offers"]
-    assert [p["price_cents"] for p in items] == [390, 990, 1690, 1690, 1990, 2990, 3990]
+    assert [p["price_cents"] for p in items] == [990, 1690, 1690, 1990, 2990, 3990]
     assert len(client.get("/admin/products").json()) == 7
     for i, p in enumerate(items):
         path = f"/admin/products/{p['product_id']}/price"
         assert client.patch(path, json={"price_cents": 0}).status_code == 422
         assert client.patch(path, json={"price_cents": 500 + i}).status_code == 200
     seed()
-    assert [p["price_cents"] for p in client.get("/consultations/offer").json()["offers"]] == list(range(500, 507))
+    assert [p["price_cents"] for p in client.get("/consultations/offer").json()["offers"]] == list(range(500, 506))
     monkeypatch.setattr(sales, "channels", lambda: ["native"])
-    assert len(client.get("/products").json()) == 7
+    assert len(client.get("/products").json()) == 6
     for item in items:
         assert client.post("/payments/wechat/native", json=dict(product_code=item["code"],
             conversation_id=1, expected_price_cents=item["price_cents"])).status_code == 409
@@ -222,16 +222,24 @@ def test_tier_delivery(tiers, monkeypatch, code):
     client, sessions, seed = tiers
     monkeypatch.setattr(sales, "channels", lambda: ["native"])
     with sessions() as db:
-        product = sales.listed_product(db, code)
+        product = db.scalar(select(Product).where(Product.code == code))
         amount, features = product.price_cents, product.features
     def buy():
         return client.post("/payments/wechat/native", json=dict(product_code=code,
             conversation_id=1, expected_price_cents=amount))
-    response = buy()
-    assert response.status_code == 201, response.text
-    order = response.json()["order"]
+    if code == sales.QUICK:
+        # Construct the pre-existing order directly, before a late payment notification.
+        with sessions.begin() as db:
+            product = db.scalar(select(Product).where(Product.code == code))
+            existing = payments.order_service._create_order(db, user=SimpleNamespace(id=1), product=product, conversation_id=1)
+            payments.pay_service.create_wechat_native_prepay(db, order=existing)
+            order = {"id": existing.id, "out_trade_no": existing.out_trade_no}
+    else:
+        response = buy()
+        assert response.status_code == 201, response.text
+        order = response.json()["order"]
+        assert buy().json()["order"]["id"] == order["id"]
     oid = order["id"]
-    assert buy().json()["order"]["id"] == oid
     url = f"/consultations/reports/{oid}"
     assert client.get(url).status_code == 404
     notification = {"event_type":"TRANSACTION.SUCCESS", "resource":{
@@ -239,11 +247,27 @@ def test_tier_delivery(tiers, monkeypatch, code):
         "mchid":"merchant", "amount":{"total":amount, "currency":"CNY"}}}
     for _ in range(2):
         assert client.post("/webhooks/wechatpay", json=notification).status_code == 200
-    assert buy().status_code == 409
+    assert buy().status_code == (410 if code == sales.QUICK else 409)
     if code == sales.QUICK:
         assert client.get("/consultations/1").json()["passes"][0]["remaining"] == 3
-        with sessions() as db:
+        from app.models.consultation import ConsultationRequest
+        from app.services import consultation_passes as passes
+        with sessions.begin() as db:
             assert "简明解读" in sales.first_prompt(db, code)
+            ConsultationRequest.__table__.create(db.get_bind(), checkfirst=True)
+            reading = db.scalars(select(ConsultationPass)).one()
+            assert (reading.duration_hours, reading.reply_limit) == (24, 3)
+            request = passes.reserve(db, 1, 1, reading.id, "old-first", "换工作？")
+            assert passes.finish(db, request.id, "已保存的简答")
+            assert passes.finish(db, request.id, "不重复扣次")
+        assert client.get("/consultations/1").json()["passes"][0]["remaining"] == 2
+        with sessions.begin() as db:
+            assert refunds.finalize_successful_refund(db, refund=SimpleNamespace(order_id=oid, order=db.get(Order, oid), status="SUCCESS"))
+        with sessions.begin() as db:
+            reading = db.scalars(select(ConsultationPass)).one()
+            assert reading.status == "REVOKED"
+            with pytest.raises(passes.ReadingError):
+                passes.reserve(db, 1, 1, reading.id, "old-after", "追问")
         return
     assert client.get("/consultations/1").json()["passes"] == []
     assert client.get("/consultations/reports/my/list").json()[0]["code"] == code
@@ -299,7 +323,8 @@ def trials(tiers, monkeypatch):
 
 def test_stage_only_and_admin_only(trials, monkeypatch):
     client, sessions, user = trials
-    body = {"conversation_id": 1, "product_code": sales.QUICK}
+    body = {"conversation_id": 1, "product_code": sales.CODE}
+    assert client.post(TRIAL_URL, json={**body, "product_code": sales.QUICK}).status_code == 410
     assert client.get(TRIAL_URL).status_code == 200
     assert client.post(TRIAL_URL, json={**body, "conversation_id": 2}).status_code == 404
     assert client.post(TRIAL_URL, json={**body, "conversation_id": 3}).status_code == 409
@@ -325,9 +350,9 @@ def test_stage_repair_deep(trials):
     with sessions.begin() as db:
         db.execute(text("DELETE FROM products WHERE code='READING_24H_V1'"))
     assert client.get(TRIAL_URL).json()["deep_error"]
-    assert len(client.get("/consultations/offer").json()["offers"]) == 6
+    assert len(client.get("/consultations/offer").json()["offers"]) == 5
     assert client.post(TRIAL_URL + "/repair-deep").status_code == 200
-    assert len(client.get("/consultations/offer").json()["offers"]) == 7
+    assert len(client.get("/consultations/offer").json()["offers"]) == 6
     with sessions.begin() as db:
         product = sales.listed_product(db)
         assert product.price_cents == 990
@@ -354,7 +379,7 @@ def test_stage_experience_all_products(trials, monkeypatch):
         calls.append(messages)
         yield "这是已保存的回答。"
     monkeypatch.setattr("app.chat.deepseek_client.call_deepseek_stream", stream)
-    for code in sales.CODES:
+    for code in sales.SELLABLE_CODES:
         body = {"conversation_id": 1, "product_code": code, "amount_cents": 999, "user_id": 2}
         response = client.post(TRIAL_URL, json=body)
         assert response.status_code == 200, response.text
@@ -390,14 +415,14 @@ def test_stage_experience_all_products(trials, monkeypatch):
         assert client.get(path).status_code == 404
         assert client.post(path, json=data).status_code == 404
         user.is_admin = True
-    assert len(calls) == 7
-    assert sorted(p["remaining"] for p in client.get("/consultations/1").json()["passes"]) == [2, 5]
+    assert len(calls) == 6
+    assert sorted(p["remaining"] for p in client.get("/consultations/1").json()["passes"]) == [5]
     assert len(client.get("/consultations/reports/my/list").json()) == 5
     assert client.get("/orders/my").json() == []
     with sessions() as db:
-        assert [(o.status, o.amount_cents) for o in db.scalars(select(Order))] == [("PREVIEW", 0)] * 7
+        assert [(o.status, o.amount_cents) for o in db.scalars(select(Order))] == [("PREVIEW", 0)] * 6
         assert not db.scalar(select(Payment))
-        assert len(db.scalars(select(ConsultationRequest)).all()) == 2
+        assert len(db.scalars(select(ConsultationRequest)).all()) == 1
     user.is_admin = False
     assert not client.get("/consultations/reports/my/list").json()
     assert not client.get("/consultations/1").json()["passes"]
@@ -422,9 +447,10 @@ def test_stage_acceptance_cli(trials, monkeypatch, tmp_path):
             product = next(sales.listed_product(db, c) for c in sales.REPORTS if sales.first_prompt(db, c) == prompt)
             return "\n".join("### " + s + "\n" + "依据" * 42 for s in product.features["sections"])
     monkeypatch.setattr(reading_reports, "request_report", mock_report)
+    monkeypatch.setattr(settings, "deepseek_api_key", "fixture")
     monkeypatch.setattr(sys, "argv", ["check_stage_readings.py", "--live"])
     assert verifier.main() == 0
-    assert len(list(tmp_path.glob("*.md"))) == 7
+    assert len(list(tmp_path.glob("*.md"))) == 6
     with sessions() as db:
         assert not db.scalar(select(Order))
 
@@ -450,7 +476,7 @@ def test_new_reading_sources_without_history(trials, monkeypatch):
         body = dict(trial=True, source=BIRTH, code=code, price_cents=item["price_cents"])
         if code in sales.QUESTIONS:
             body.update(question="适合转岗吗？")
-        if code == sales.QUICK:
+        if code == sales.CODE:
             body.update(source=dict(kind="liuyao"))
         if code == sales.PAIR:
             body.update(partner=dict(kind="birth", birth={**BIRTH["birth"], "birth_date":"1992-10-01"}))
@@ -462,9 +488,9 @@ def test_new_reading_sources_without_history(trials, monkeypatch):
         assert bool(data["partner_id"]) == (code == sales.PAIR)
         with sessions() as db:
             row = db.get(Conversation, data["conversation_id"])
-            assert row.user_id == 9 and bool(row.liuyao_hexagram_id) == (code == sales.QUICK)
+            assert row.user_id == 9 and bool(row.liuyao_hexagram_id) == (code == sales.CODE)
             assert db.get(Order, data["trial_order"]).status == "PREVIEW"
-    assert len(client.get("/consultations/entry/options").json()["records"]) == 8
+    assert len(client.get("/consultations/entry/options").json()["records"]) == 7
     with sessions() as db:
         assert not db.scalar(select(Payment))
         assert not db.scalar(select(UserProfile))
@@ -485,7 +511,9 @@ def test_entry_permissions_and_rollback(trials, monkeypatch):
     assert client.post(ENTRY, json=body).status_code == 403
     monkeypatch.setattr(sales, "channels", lambda: ["native"])
     body.update(source=dict(kind="history", id=1))
-    assert client.post(ENTRY, json=body).json() == {"conversation_id": 1, "partner_id": 4}
+    prepared = client.post(ENTRY, json=body).json()
+    assert len(prepared.pop("entry_id")) == 32
+    assert prepared == {"conversation_id": 1, "partner_id": 4}
     with sessions() as db:
         assert not db.scalar(select(Order))
 
@@ -511,3 +539,19 @@ def test_entry_uses_own_profile_snapshot(trials):
     with sessions() as db:
         assert db.get(Conversation, cid).bazi_chart_snapshot == chart
         assert db.get(UserProfile, 55).birth_location == "南京"
+
+
+def test_quick_is_blocked_on_stale_catalog_and_all_checkout_routes(tiers, monkeypatch):
+    client, sessions, _ = tiers
+    monkeypatch.setattr(sales, "channels", lambda: ["native", "jsapi"])
+    with sessions.begin() as db:
+        db.scalar(select(Product).where(Product.code == sales.QUICK)).active = True
+    assert client.get("/products/" + sales.QUICK).status_code == 410
+    assert all(p["code"] != sales.QUICK for p in client.get("/consultations/offer").json()["offers"])
+    body = dict(product_code=sales.QUICK, conversation_id=1, expected_price_cents=390)
+    for url in ("/payments/wechat/native", "/payments/wechat/jsapi/authorize"):
+        res = client.post(url, json={**body, "redirect_uri": "https://fateinsight.site/reading/1"})
+        assert res.status_code == 410 and res.headers["X-Error-Code"] == "PRODUCT_RETIRED"
+    assert client.post(ENTRY, json=dict(code=sales.QUICK, source=BIRTH, question="换工作", price_cents=390, channel="native")).status_code == 410
+    with sessions() as db:
+        assert not db.scalar(select(Order))

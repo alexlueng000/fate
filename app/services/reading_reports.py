@@ -76,6 +76,10 @@ def detail(db, uid, oid, *, trial=False):
     report, product = find(db, uid, oid, trial=trial)
     result = {"status": state(report), "body": report.body}
     if result["status"] in ("NEW", "RETRY"):
+        from app.services.reading_entry import for_order
+        entry = for_order(db, uid, oid)
+        if entry:
+            result.update(focus=entry.focus, partner_id=entry.partner_id)
         result["personalized"] = reading_prompts.current(db, product.code)[1].get("edition") == 2
     if product.code == PAIR and result["status"] in ("NEW", "RETRY"):
         result["partners"] = partners(db, uid, report.conversation_id)
@@ -99,12 +103,21 @@ def start(db, uid, oid, request, tasks, *, trial=False):
         if not partner or not chart_for(partner):
             raise HTTPException(404, "另一份八字记录不可用")
         data["乙"] = chart_for(partner)
+    from app.services.reading_entry import for_order
+    entry = for_order(db, uid, oid)
+    focus = request.focus.strip() if "focus" in request.model_fields_set else (entry.focus if entry else "")
+    if entry:
+        entry.focus = focus
+        if product.code == PAIR:
+            entry.partner_id = request.partner_id
+    trial = trial and db.get(Order, oid).status == "PREVIEW"
+    report.attempts += 1
     token = report.token = uuid4().hex
     report.started_at = datetime.utcnow()
     sections = product.features["sections"]
     engine = db.get_bind()
     db.commit()
-    tasks.add_task(generate, engine, uid, oid, token, code, version, config, data, sections, trial, request.focus.strip())
+    tasks.add_task(generate, engine, uid, oid, token, code, version, config, data, sections, trial, focus)
     return {"status": "RUNNING"}
 
 
@@ -146,7 +159,7 @@ def validate_batch(body, titles, evidence, minimum, threshold, previous):
 
 def compose(code, config, data, sections, focus="", heartbeat=None):
     if config.get("edition") != 2:
-        body = request_report(config["content"], data)
+        body = request_report(config["content"], {**data, "关注点": focus} if focus else data)
         if not complete_report(body, sections):
             raise ValueError("旧版报告不完整")
         return body
@@ -199,6 +212,8 @@ def generate(engine, uid, oid, token, code, version, config, data, sections, tri
 
     body = None
     try:
+        from app.chat.deepseek_client import set_caller
+        set_caller(("preview_" if trial else "paid_") + code)
         body = compose(code, config, data, sections, focus, renew)
     except Exception as exc:
         get_logger("paid_reading").warning("report_retry", code=code, version=version, error=type(exc).__name__)

@@ -62,7 +62,7 @@ def main():
     charts = {"甲": sample("female", date(1990, 5, 18)), "乙": sample("male", date(1992, 8, 21))}
     cases = {}
     with SessionLocal() as db:
-        for code in reading_sales.CODES:
+        for code in reading_sales.SELLABLE_CODES:
             product = reading_sales.listed_product(db, code)
             print(code, "配置正常" if product else "缺少商品、有效权益或提示词")
             if product:
@@ -76,7 +76,7 @@ def main():
                             print("请检查索引和关键词，未执行模型验收")
                             return 1
                 cases[code] = (config, product.features.get("sections"))
-    if len(cases) != len(reading_sales.CODES):
+    if len(cases) != len(reading_sales.SELLABLE_CODES):
         return 1
     if not args.live:
         print("仅完成排盘和配置检查，未调用模型。")

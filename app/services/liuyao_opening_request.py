@@ -13,7 +13,7 @@ from app.models.liuyao import LiuyaoHexagram
 from app.models.liuyao_opening_request import LiuyaoOpeningRequest
 from app.models.chat_turn_request import ChatTurnRequest
 from app.services.chat_turn_request import LEASE_MINUTES, request_status, reserve_turn, execute_prepared_turn
-from app.services.quota import QuotaService
+from app.services import daily_quota
 
 
 def _owned_hexagram(db, user_id, hexagram_id, *, lock=False):
@@ -72,13 +72,13 @@ def _existing(db, user_id, hexagram, mapping):
     # Completion and reserve_turn lock conversation -> quota -> request. This
     # avoids introducing a reversed lock order for a retried opening.
     db.commit()
-    prepared = reserve_turn(db, user_id, f'liuyao_conv_{cid}', 'liuyao', key, payload)
+    prepared = reserve_turn(db, user_id, f'liuyao_conv_{cid}', 'liuyao', key, payload, bucket='liuyao_opening')
     return {**prepared, 'conversation_id': f'liuyao_conv_{cid}', 'request_key': key, 'task_context': context}
 
 
 def reserve_opening(db, user_id, hexagram_id, task_context=None):
     try:
-        allowed, message, _ = QuotaService.check_available(db, user_id, 'liuyao_chat', commit=False)
+        rules, error = daily_quota.preflight(db, user_id, 'liuyao_chat')
         hexagram = _owned_hexagram(db, user_id, hexagram_id, lock=True)
         mapping = db.get(LiuyaoOpeningRequest, hexagram.id)
         if mapping:
@@ -87,8 +87,6 @@ def reserve_opening(db, user_id, hexagram_id, task_context=None):
         if legacy['state'] == 'succeeded':
             db.commit()
             return legacy
-        if not allowed:
-            raise HTTPException(429, message)
         # Only NEW conversations are created under quota -> hexagram locks.
         # The mapping, conversation and active turn slot commit together, so
         # another tab cannot create or reserve a competing first generation.
@@ -104,6 +102,8 @@ def reserve_opening(db, user_id, hexagram_id, task_context=None):
             baseline_message_id=0, lease_until=now + timedelta(minutes=LEASE_MINUTES), updated_at=now))
         db.add(LiuyaoOpeningRequest(hexagram_id=hexagram.id, user_id=user_id, request_key=key, conversation_id=conversation.id))
         reservation = {'user_id': user_id, 'request_key': key, 'token': token, 'conversation_id': conversation.id}
+        daily_quota.reserve(db, reservation, 'liuyao_opening',
+                            rules, error, now + timedelta(minutes=LEASE_MINUTES), now)
         cid = f'liuyao_conv_{conversation.id}'
         db.commit()
         return {'state': 'reserved', 'reservation': reservation, 'conversation_id': cid,
@@ -123,6 +123,7 @@ def reserve_opening(db, user_id, hexagram_id, task_context=None):
 def generate_opening(db, user_id, hexagram_id, task_context, request):
     from app.liuyao.chat_service import start_liuyao_chat
     try:
+        db.info["use_legacy"] = getattr(request, "headers", {}).get("x-use-legacy") == "1"
         prepared = reserve_opening(db, user_id, hexagram_id, task_context)
     except SQLAlchemyError as error:
         raise HTTPException(503, '首次解读保存服务暂不可用，请稍后重试。') from error

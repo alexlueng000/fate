@@ -80,9 +80,10 @@ def options(db, user):
     return {"records": records_for(db, user), "deep_error": deep_check(db)}
 
 
-def issue(db, user, code, cid):
+def issue(db, user, code, cid, *, commit=True):
     ensure_allowed(user)
-    if code not in sales.CODES:
+    sales.require_on_sale(code)
+    if code not in sales.SELLABLE_CODES:
         raise HTTPException(422, "不支持该商品")
     conversation = sales.purchase_source(db, user.id, cid, lock=True)
     product = sales.listed_product(db, code, lock=True)
@@ -119,5 +120,6 @@ def issue(db, user, code, cid):
         db.flush()
         pass_id = item.id
     result = dict(order_id=order.id, pass_id=pass_id)
-    db.commit()
+    if commit:
+        db.commit()
     return result

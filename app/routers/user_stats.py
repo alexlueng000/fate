@@ -66,6 +66,13 @@ def get_my_quota(
     """
     获取当前用户的配额信息
     """
+    from app.services import daily_quota
+    rules = daily_quota.policy(db, current_user.id)
+    if rules and quota_type in ("chat", "liuyao_chat"):
+        q = daily_quota.snapshot(db, current_user.id, rules[0])[quota_type]
+        db.commit()  # Persist any due legacy period reset.
+        return QuotaResponse(type=quota_type, total=q["total"], used=q["used"], remaining=q["remaining"],
+                             is_unlimited=q["is_unlimited"], period=q.get("period", "daily"), source=q.get("source", "legacy"))
     quota = QuotaService.get_or_create_quota(db, current_user.id, quota_type)
     return QuotaResponse(
         type=quota.quota_type,

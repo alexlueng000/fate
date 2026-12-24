@@ -17,6 +17,8 @@ from sqlalchemy.orm import Session
 from app.db import get_db
 from app.deps import get_current_user_or_401
 from app.models.chat import Conversation, Message
+from app.services import reading_history
+from app.models.consultation import ConsultationPass
 from app.models.conversation_digest import ConversationDigest
 from app.services.conversation_digest import generate_digest
 from app.services.conversation_report import first_report
@@ -46,6 +48,7 @@ class DigestResponse(BaseModel):
 
 
 class ConversationListItem(BaseModel):
+    reading: Optional[dict] = None
     id: int
     title: str
     created_at: datetime
@@ -66,6 +69,8 @@ class ConversationListResp(BaseModel):
 
 
 class MessageItem(BaseModel):
+    pass_id: Optional[int] = None
+    source: Optional[str] = None
     id: int
     role: str
     content: str
@@ -246,9 +251,12 @@ def list_conversations(
     user_id: int = Depends(get_current_user_or_401),
 ):
     # 按类型过滤
-    base_q = _conversation_type_query(user_id, type).where(
-        _has_displayable_assistant_message_query()
-    )
+    visible = _has_displayable_assistant_message_query()
+    if reading_history.present(db, ConsultationPass):
+        visible = visible | select(ConsultationPass.id).where(
+            ConsultationPass.user_id == user_id, ConsultationPass.conversation_id == Conversation.id,
+            ConsultationPass.status == "ACTIVE").exists()
+    base_q = _conversation_type_query(user_id, type).where(visible)
     if q.strip():
         text = q.strip()
         metadata_match = select(ConversationDigest.conversation_id).where(
@@ -275,6 +283,8 @@ def list_conversations(
         .offset(offset)
     ).all()
 
+    by_conversation = {entry["conversation_id"]: entry for entry in reading_history.summaries(
+        db, user_id, [c.id for c in rows], usable_only=True)}
     items: List[ConversationListItem] = []
     digests = {row.conversation_id: row for row in db.scalars(select(ConversationDigest).where(
         ConversationDigest.conversation_id.in_([conv.id for conv in rows])
@@ -337,6 +347,7 @@ def list_conversations(
             task_context=conv.task_context,
             digest=_digest_response(digests.get(conv.id), db, conv.id),
             report_source_message_id=report_ids.get(conv.id),
+            reading=by_conversation.get(conv.id),
         ))
 
     return ConversationListResp(
@@ -383,6 +394,7 @@ def get_conversation(
         .order_by(Message.id.asc())
     ).all()
 
+    paid = reading_history.paid_messages(db, user_id, conversation_id)
     message_items: List[MessageItem] = []
     for m in msgs:
         content = m.content
@@ -395,7 +407,8 @@ def get_conversation(
             continue
 
         message_items.append(
-            MessageItem(id=m.id, role=m.role, content=content, created_at=m.created_at)
+            MessageItem(id=m.id, role=m.role, content=content, created_at=m.created_at,
+                        pass_id=paid.get(m.id), source="professional" if m.id in paid else None)
         )
 
     profile_data: Optional[dict] = None

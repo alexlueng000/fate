@@ -77,3 +77,57 @@ def test_mysql_empty_samples(mysql_stats):
     for key in ('new_user_activation', 'first_read_followup', 'retention_7d', 'paid_conversion'):
         assert result['rates'][key] == 0
     assert all(value == 0 for value in result['rates']['samples'].values())
+
+
+def test_mysql_serializes_last_daily_reply(mysql_stats):
+    """Two connections see the same pre-lock snapshot under REPEATABLE READ."""
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import timedelta
+    from threading import Barrier
+    from fastapi import HTTPException
+    from app.models.daily_usage import DailyUsage
+    from app.services import daily_quota
+
+    tables = []
+    gate = Barrier(2)
+    now = datetime.utcnow()
+    limits = {"bazi_chat": 1, "liuyao_opening": 1, "liuyao_followup": 3}
+
+    def attempt(key):
+        with Session(mysql_stats) as db:
+            assert daily_quota.policy(db, 1)[0] == limits
+            gate.wait(timeout=10)
+            rules, error = daily_quota.preflight(db, 1, 'chat')
+            allocation = {'user_id': 1, 'request_key': key * 32, 'token': key * 32}
+            try:
+                daily_quota.reserve(db, allocation, 'bazi_chat', rules, error, now + timedelta(minutes=10), now)
+                db.commit()
+                return allocation
+            except HTTPException as exc:
+                assert exc.detail['code'] == 'QUOTA_RESERVED'
+                db.rollback()
+                return None
+
+    try:
+        with mysql_stats.begin() as conn:
+            conn.execute(text("INSERT INTO users VALUES (1, UTC_TIMESTAMP())"))
+            conn.execute(text("CREATE TABLE app_config (cfg_key VARCHAR(64), version INT, is_active BOOLEAN, value_json JSON)"))
+            tables.append("app_config")
+            conn.execute(text("INSERT INTO app_config VALUES ('daily_quota',1,1,JSON_OBJECT('bazi_chat',1,'liuyao_opening',1,'liuyao_followup',3))"))
+            conn.execute(text("CREATE TABLE user_quotas (id INT PRIMARY KEY, user_id INT, quota_type VARCHAR(50), "
+                "total_quota INT, used_quota INT, period VARCHAR(20), last_reset_at DATETIME, source VARCHAR(50), "
+                "created_at DATETIME, updated_at DATETIME, UNIQUE(user_id, quota_type))"))
+            tables.append("user_quotas")
+            DailyUsage.__table__.create(conn)
+            tables.append("daily_usage")
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(attempt, ['a', 'b']))
+        assert results.count(None) == 1
+        with Session(mysql_stats) as db:
+            daily_quota.finish(db, 1, 'chat', next(r for r in results if r))
+            db.commit()
+            assert daily_quota.snapshot(db, 1, limits, now)['chat']['used'] == 1
+    finally:
+        with mysql_stats.begin() as conn:
+            for name in tables:
+                conn.execute(text(f"DROP TABLE {name}"))

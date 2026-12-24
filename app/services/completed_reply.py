@@ -1,11 +1,11 @@
-"""Atomic persistence and legacy quota accounting for a completed AI answer."""
+"""Atomic persistence and ordinary quota accounting for a completed AI answer."""
 from datetime import datetime
 
 from fastapi import HTTPException
 from sqlalchemy import select
 
 from app.models.chat import Conversation, Message
-from app.services.quota import QuotaService
+from app.services import daily_quota
 from app.services.conversation_report import require_personal_report
 
 
@@ -23,11 +23,9 @@ def save_completed_exchange(db, conversation_id, user_id, question, reply, laten
         actual_type = "liuyao_chat" if conversation.liuyao_hexagram_id else "chat"
         if quota_type != actual_type:
             raise ValueError("会话类型不匹配")
-        allowed, message, _ = QuotaService.consume_completed(db, user_id, quota_type)
-        if not allowed:
-            raise HTTPException(status_code=429, detail=message)
         if report_reservation and report_reservation.get('request_key') and not turn_reservation:
             turn_reservation = report_reservation
+        daily_quota.finish(db, user_id, quota_type, turn_reservation)
         profile = None
         if save_profile_report and conversation.profile_id and quota_type == 'chat':
             from app.models.profile import UserProfile

@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS reading_reports (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 INSERT INTO products (code,name,kind,price_cents,currency,quota_amount,bazi_quota,liuyao_quota,active,description,features)
-SELECT 'READING_QUICK_V1','一事一问','consultation',390,'CNY',0,0,0,1,'聚焦一个问题，给出简明解读和下一步建议。',
+SELECT 'READING_QUICK_V1','一事一问','consultation',390,'CNY',0,0,0,0,'聚焦一个问题，给出简明解读和下一步建议。',
  JSON_OBJECT('consultation', JSON_OBJECT('duration_hours',24,'reply_limit',3))
 WHERE NOT EXISTS (SELECT 1 FROM products WHERE code='READING_QUICK_V1');
 

@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import httpx
 
-from app.services import wechat_jsapi as jsapi_service
-from app.services.reading_sales import check_purchase, pending_checkout
+from app.services import reading_entry, wechat_jsapi as jsapi_service
+from app.services.reading_sales import check_purchase, pending_checkout, require_on_sale
 from app.schemas import (WeChatJsapiAuthorizeIn, WeChatJsapiAuthorizeOut,
                          WeChatJsapiCheckoutIn, WeChatJsapiCheckoutOut)
 
@@ -40,10 +40,12 @@ def create_wechat_native_checkout(
 ) -> WeChatNativeCheckoutOut:
     product = check_purchase(db, current_user.id, "native", body.product_code, body.conversation_id, body.expected_price_cents, lock=True)
     pending = pending_checkout(db, current_user.id, body.conversation_id, product, "WECHAT_NATIVE")
+    entry = reading_entry.checkout_entry(db, current_user.id, body.conversation_id, product.code, product.price_cents, body.entry_id, pending)
     if pending:
         order, payment = pending
     else:
         order = order_service._create_order(db, user=current_user, product=product, conversation_id=body.conversation_id)
+        reading_entry.attach(db, entry, order)
         try:
             payment = pay_service.create_wechat_native_prepay(db, order=order)
         except (ValueError, httpx.HTTPError) as exc:
@@ -76,9 +78,11 @@ def simulate_payment(
     from app.config import settings
     if settings.app_env != "development" or not settings.allow_simulated_payments:
         raise HTTPException(status_code=404, detail="Not found")
+    require_on_sale(body.product_code)
     product = get_by_code(db, body.product_code, active_only=True)
     if not product:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="商品不存在或已下架")
+    require_on_sale(product.code)
 
     # 1) 建单
     order = order_service._create_order(db, user=current_user, product=product)  # noqa: SLF001
@@ -122,10 +126,15 @@ def authorize_wechat_jsapi(
     current_user: User = Depends(get_current_user),
 ):
     try:
-        check_purchase(db, current_user.id, "jsapi", body.product_code, body.conversation_id, body.expected_price_cents)
+        product = check_purchase(db, current_user.id, "jsapi", body.product_code, body.conversation_id,
+                                 body.expected_price_cents, lock=True)
+        if body.entry_id:
+            pending = pending_checkout(db, current_user.id, body.conversation_id, product, "WECHAT_JSAPI")
+            reading_entry.checkout_entry(db, current_user.id, body.conversation_id, body.product_code,
+                                         product.price_cents, body.entry_id, pending)
         return jsapi_service.authorize(
             user_id=current_user.id, product_code=body.product_code, redirect_uri=body.redirect_uri,
-            conversation_id=body.conversation_id, expected_price=body.expected_price_cents,
+            conversation_id=body.conversation_id, expected_price=body.expected_price_cents, entry_id=body.entry_id,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -141,16 +150,18 @@ def create_wechat_jsapi_checkout(
         jsapi_service.require_config()
         product_code = jsapi_service.validate_ticket(
             user_id=current_user.id, ticket=body.ticket, state=body.state,
-            conversation_id=body.conversation_id, expected_price=body.expected_price_cents,
+            conversation_id=body.conversation_id, expected_price=body.expected_price_cents, entry_id=body.entry_id,
         )
         product = check_purchase(db, current_user.id, "jsapi", product_code, body.conversation_id, body.expected_price_cents, lock=True)
         pending = pending_checkout(db, current_user.id, body.conversation_id, product, "WECHAT_JSAPI")
+        entry = reading_entry.checkout_entry(db, current_user.id, body.conversation_id, product.code, product.price_cents, body.entry_id, pending)
         if pending:
             order, payment = pending
             params = jsapi_service.payment_params(payment.prepay_id)
         else:
             openid = jsapi_service.exchange_openid(body.code)
             order = order_service._create_order(db, user=current_user, product=product, conversation_id=body.conversation_id)
+            reading_entry.attach(db, entry, order)
             payment, params = jsapi_service.create_prepay(db, order=order, openid=openid)
         return WeChatJsapiCheckoutOut(order=order, payment=payment, pay_params=params)
     except ValueError as exc:

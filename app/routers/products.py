@@ -12,7 +12,7 @@ router = APIRouter(prefix="/products", tags=["products"])
 
 @router.get("", response_model=list[ProductDetailOut])
 def get_products(db: Session = Depends(get_db)) -> list[ProductDetailOut]:
-    return [p for code in sales.CODES if (p := sales.listed_product(db, code))] if sales.channels() else []
+    return [p for code in sales.SELLABLE_CODES if (p := sales.listed_product(db, code))] if sales.channels() else []
 
 
 @router.get("/default", response_model=ProductOut)
@@ -28,6 +28,7 @@ def get_default_product(db: Session = Depends(get_db)) -> ProductOut:
 
 @router.get("/{code}", response_model=ProductDetailOut)
 def get_product_by_code(code: str, db: Session = Depends(get_db)) -> ProductDetailOut:
+    sales.require_on_sale(code)
     prod = sales.listed_product(db, code) if sales.channels() else None
     if not prod or prod.code != code:
         raise HTTPException(

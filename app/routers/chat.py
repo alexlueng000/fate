@@ -7,6 +7,8 @@ from ..db import get_db, get_db_tx
 from ..deps import get_current_user, get_current_user_optional
 from ..models import User
 from ..services.quota import QuotaService
+from app.services import daily_quota
+from uuid import uuid4
 from app.schemas.chat import (
     ChatStartReq, ChatStartResp, ChatInitResp,
     ChatSendReq, ChatSendResp,
@@ -58,10 +60,12 @@ def chat_start(
     """
     开始会话：支持 SSE（根据 Accept 或 ?stream=1）
     - 已登录用户会检查配额并记录使用
-    - 未登录用户暂时允许使用（内测阶段）
+    - 每日策略启用后，匿名体验走独立游客接口
     - 已登录用户必须先建档，从档案读取命盘数据
     """
     user_id = current_user.id if current_user else None
+    if not user_id and daily_quota.policy(db):
+        raise HTTPException(401, "请先登录，首次分析可从免费分析入口开始。")
     if req.personal_report:
         if not user_id or req.guest_analysis_public_id or req.task_context:
             raise HTTPException(400, '个人报告需要登录，并使用当前个人档案。')
@@ -163,10 +167,12 @@ def chat_send(
     """
     续聊：支持 SSE（根据 Accept 或 ?stream=1）
     - 已登录用户完整回复保存成功后消耗 1 次八字配额（与 /chat/start 一致）
-    - 未登录用户暂不限额（内测）
+    - 每日策略启用后，续聊要求登录
     """
     logger.debug("chat_send_request", conversation_id=req.conversation_id, user_id=current_user.id if current_user else None)
     user_id = current_user.id if current_user else None
+    if not req.request_key and daily_quota.policy(db):
+        req.request_key = uuid4().hex
     if req.request_key and not user_id:
         raise HTTPException(401, '请先登录')
     if user_id and not req.request_key:
@@ -233,6 +239,8 @@ def chat_regenerate(
     重新生成上一条 Assistant 回复（一次性）
     """
     user_id = current_user.id if current_user else None
+    if not user_id and daily_quota.policy(db):
+        raise HTTPException(401, "请先登录。")
     try:
         result = regenerate(req.conversation_id, user_id=user_id, db=db, expected_message_id=req.expected_message_id)
     except ValueError as e:
@@ -297,6 +305,11 @@ async def websocket_chat(websocket: WebSocket):
     {"text": "增量文本", "replace": true}      // 流式文本
     [DONE]                                         // 结束标志
     """
+    from app.db import SessionLocal
+    with SessionLocal() as session:
+        if daily_quota.policy(session):
+            await websocket.close(code=1008)
+            return
     await websocket.accept()
 
     try:

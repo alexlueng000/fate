@@ -42,7 +42,14 @@ QUICK = "READING_QUICK_V1"
 PAIR = "REPORT_PAIR_V1"
 QUESTIONS = {QUICK: 3, CODE: REPLIES}
 REPORTS = ("REPORT_CAREER_V1", "REPORT_LOVE_V1", PAIR, "REPORT_YEAR_2027", "REPORT_BOOK_V1")
+# Historical orders still use QUESTIONS and CODES for fulfillment and prompts.
 CODES = (*QUESTIONS, *REPORTS)
+SELLABLE_CODES = (CODE, *REPORTS)
+
+
+def require_on_sale(code):
+    if isinstance(code, str) and code.strip().upper() == QUICK:
+        raise HTTPException(410, "该服务已停止新购，已购权益仍可使用。", headers={"X-Error-Code": "PRODUCT_RETIRED"})
 
 
 def prompt_key(code):
@@ -79,6 +86,8 @@ def valid_terms(product):
 
 
 def listed_product(db, code=CODE, *, lock=False):
+    if code not in SELLABLE_CODES:
+        return None
     query = select(Product).where(Product.code == code, Product.active.is_(True),
                                   Product.currency == "CNY", Product.price_cents > 0)
     product = db.scalar(query.with_for_update(read=True).execution_options(populate_existing=True) if lock else query)
@@ -89,13 +98,13 @@ def listed_product(db, code=CODE, *, lock=False):
 def offer(db):
     available = channels()
     products = {p.code: p for p in db.scalars(select(Product).where(
-        Product.code.in_(CODES), Product.active.is_(True), Product.currency == "CNY", Product.price_cents > 0))}
+        Product.code.in_(SELLABLE_CODES), Product.active.is_(True), Product.currency == "CNY", Product.price_cents > 0))}
     items = []
-    for code in CODES:
+    for code in SELLABLE_CODES:
         p = products.get(code)
         if not p or not valid_terms(p):
             continue
-        items.append(dict(product_id=p.id, code=code, name=p.name, description=p.description, kind=p.kind,
+        items.append(dict(entry_required=True, product_id=p.id, code=code, name=p.name, description=p.description, kind=p.kind,
                           price_cents=p.price_cents, duration_hours=HOURS if code in QUESTIONS else 0,
                           reply_limit=QUESTIONS.get(code, 0), requires_partner=code == PAIR,
                           channels=available if available and first_prompt(db, code) else [],
@@ -136,7 +145,8 @@ def validate_report_source(db, user_id, conversation, code):
 
 
 def check_purchase(db, user_id, channel, code, cid, expected_price, *, lock=False):
-    if channel not in channels() or code not in CODES:
+    require_on_sale(code)
+    if code not in SELLABLE_CODES or channel not in channels():
         raise HTTPException(403, "该服务暂未开放购买，不影响已有权益。")
     conversation = purchase_source(db, user_id, cid, lock=lock)
     product = listed_product(db, code, lock=lock)
@@ -160,11 +170,17 @@ def check_purchase(db, user_id, channel, code, cid, expected_price, *, lock=Fals
 def pending_checkout(db, user_id, cid, product, channel):
     """Caller holds the conversation lock. Resume recent prepayments instead of charging twice."""
     binding = ReadingReport if product.kind == "report" else ConsultationPass
+    # A local timeout is not proof that WeChat closed a snapshot-backed payment.
+    from app.models.consultation import ReadingEntry
+    from app.services.reading_history import present
+    resumable = Order.created_at >= datetime.utcnow() - timedelta(minutes=15)
+    if present(db, ReadingEntry):
+        resumable = resumable | select(ReadingEntry.id).where(ReadingEntry.order_id == Order.id).exists()
     row = db.execute(select(Order, Payment).join(Payment, Payment.order_id == Order.id)
         .join(binding, binding.order_id == Order.id)
         .where(Order.user_id == user_id,
                Order.product_id == product.id if binding is ReadingReport else binding.status == "PENDING",
-               Order.status == "CREATED", Order.created_at >= datetime.utcnow() - timedelta(minutes=15),
+               Order.status == "CREATED", resumable,
                binding.conversation_id == cid,
                Payment.status == "PENDING").order_by(Order.id.desc()).limit(1).with_for_update()).first()
     if row and (row.Order.product_id != product.id or row.Payment.channel != channel

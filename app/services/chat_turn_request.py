@@ -10,9 +10,10 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from app.models.chat import Conversation, Message
+from app.models.user import User
 from app.models.chat_turn_request import ChatTurnRequest
 from app.services.conversation_actions import numeric_id
-from app.services.quota import QuotaService
+from app.services import daily_quota
 
 LEASE_MINUTES = 10
 
@@ -80,7 +81,7 @@ def conversation_request(db, user_id, raw_cid):
             'kind': kind}
 
 
-def reserve_turn(db, user_id, raw_cid, kind, request_key, payload):
+def reserve_turn(db, user_id, raw_cid, kind, request_key, payload, *, bucket=None):
     key = _key(request_key)
     cid = numeric_id(raw_cid, kind)
     digest = hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
@@ -90,7 +91,7 @@ def reserve_turn(db, user_id, raw_cid, kind, request_key, payload):
                                  .with_for_update().execution_options(populate_existing=True))
         if not conversation or bool(conversation.liuyao_hexagram_id) != (kind == 'liuyao'):
             raise HTTPException(404, '会话不存在')
-        allowed, message, _ = QuotaService.check_available(db, user_id, 'liuyao_chat' if kind == 'liuyao' else 'chat', commit=False)
+        rules, error = daily_quota.preflight(db, user_id, 'liuyao_chat' if kind == 'liuyao' else 'chat')
         job = db.scalar(select(ChatTurnRequest).where(ChatTurnRequest.user_id == user_id, ChatTurnRequest.request_key == key)
                         .with_for_update().execution_options(populate_existing=True))
         if job and (job.conversation_id != cid or job.kind != kind or job.payload_hash != digest):
@@ -105,8 +106,12 @@ def reserve_turn(db, user_id, raw_cid, kind, request_key, payload):
         if active:
             active.state = 'failed'; active.active_conversation_id = None; active.updated_at = now
             db.flush()
-        if not allowed:
-            raise HTTPException(429, message)
+        if rules or db.info.get("shadow_version"):
+            from app.models.consultation import ConsultationRequest
+            if db.scalar(select(ConsultationRequest.id).where(
+                ConsultationRequest.conversation_id == cid, ConsultationRequest.status == "PENDING",
+                ConsultationRequest.created_at > now - timedelta(minutes=15)).with_for_update().limit(1)):
+                raise HTTPException(409, "本题有专业解读正在生成，请稍后继续。")
         baseline = _last_message(db, cid)
         if not job:
             job = ChatTurnRequest(user_id=user_id, request_key=key, conversation_id=cid, kind=kind, payload_hash=digest)
@@ -119,6 +124,8 @@ def reserve_turn(db, user_id, raw_cid, kind, request_key, payload):
         job.baseline_message_id = baseline; job.message_id = None
         job.lease_until = now + timedelta(minutes=LEASE_MINUTES); job.updated_at = now
         reservation = {'user_id': user_id, 'request_key': key, 'token': job.token, 'conversation_id': cid}
+        bucket = bucket or ('liuyao_followup' if kind == 'liuyao' else 'bazi_chat')
+        daily_quota.reserve(db, reservation, bucket, rules, error, job.lease_until, now)
         db.commit()
         return {'state': 'reserved', 'reservation': reservation}
     except IntegrityError:
@@ -147,9 +154,12 @@ def validate_completion(db, conversation, reservation):
 
 def mark_failed(db, reservation):
     try:
+        if reservation.get("daily"):
+            db.execute(select(User.id).where(User.id == reservation["user_id"]).with_for_update()).scalar_one()
         job = db.scalar(select(ChatTurnRequest).where(ChatTurnRequest.user_id == reservation['user_id'],
                                                      ChatTurnRequest.request_key == reservation['request_key'])
                         .with_for_update().execution_options(populate_existing=True))
+        daily_quota.release(db, reservation)
         if job and job.token == reservation['token'] and job.state == 'pending':
             job.state = 'failed'; job.active_conversation_id = None; job.updated_at = datetime.utcnow()
         db.commit()
@@ -159,6 +169,7 @@ def mark_failed(db, reservation):
 
 def run_turn(db, user_id, cid, kind, key, payload, request, runner):
     try:
+        db.info["use_legacy"] = getattr(request, "headers", {}).get("x-use-legacy") == "1"
         prepared = reserve_turn(db, user_id, cid, kind, key, payload)
     except SQLAlchemyError as error:
         raise HTTPException(503, '请求保存服务暂不可用，请稍后重试。') from error

@@ -9,9 +9,11 @@ from pathlib import Path
 # 添加项目根目录到 Python 路径
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+import pytest
+from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from app.db import SessionLocal, engine
-from app.models import User, Product, UserQuota
+from app.models import User, Product, UserQuota, ProductGrant
 from app.services.quota import QuotaService
 from app.models.product import Product as ProductModel
 from app.db import Base
@@ -79,6 +81,22 @@ def create_test_user(db: Session, email: str) -> User:
     return user
 
 
+@pytest.fixture
+def db():
+    engine = create_engine("sqlite://")
+    for model in (UserQuota, Product, ProductGrant):
+        model.__table__.create(engine)
+    with Session(engine) as session:
+        init_test_products(session)
+        yield session
+    engine.dispose()
+
+
+@pytest.fixture
+def user():
+    return User(id=1, username="quota_test")
+
+
 def test_quota_flow(db: Session, user: User):
     """测试完整的 quota 流程"""
     print("\n" + "="*60)
@@ -137,6 +155,7 @@ def test_quota_flow(db: Session, user: User):
     print(f"  已使用: {final_quota.used_quota}")
     print(f"  剩余: {final_quota.remaining}")
     print(f"  来源: {final_quota.source}")
+    assert (final_quota.total_quota, final_quota.used_quota, final_quota.remaining) == (30, 4, 26)
 
 
 def test_quota_exhaustion(db: Session, user: User):
@@ -157,6 +176,7 @@ def test_quota_exhaustion(db: Session, user: User):
         status = "✓" if allowed else "✗"
         print(f"  {status} 第 {i+1} 次: {msg}")
         if not allowed:
+            assert i == 3 and remaining == 0
             print(f"\n  配额已耗尽！应返回 HTTP 429")
             break
 
@@ -183,6 +203,7 @@ def test_multiple_purchases(db: Session, user: User):
     quota = QuotaService.get_or_create_quota(db, user.id, "chat")
     print(f"  购买后: total={quota.total_quota}, remaining={quota.remaining}")
 
+    assert quota.total_quota == 30
     print(f"\n  ✓ 累加成功！总配额: {quota.total_quota} 次")
 
 

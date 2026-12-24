@@ -73,9 +73,12 @@ def test_first_vs_followup(configured, monkeypatch, code):
         return ["检索证据"]
     monkeypatch.setattr("app.chat.rag.retrieve_kb", retrieve)
     monkeypatch.setattr("app.chat.utils.load_system_prompt_from_db", lambda: "base")
-    trial = client.post(TRIAL_URL, json={"product_code": code, "conversation_id": 1}).json()
+    from app.models import Product
+    from app.services.orders import _create_order
     with sessions.begin() as db:
-        item = db.get(ConsultationPass, trial["pass_id"])
+        product = db.query(Product).filter_by(code=code).one()
+        order = _create_order(db, user=user, product=product, conversation_id=1)
+        item = db.query(ConsultationPass).filter_by(order_id=order.id).one()
         config = templates.defaults()[code]
         for n, key in enumerate(("content", "followup")):
             item.replies_used = n

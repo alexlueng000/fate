@@ -31,6 +31,7 @@ ALLOWED_KEYS = {
     "liuyao_system_prompt",
     "liuyao_quick_buttons",
     "bazi_intro",
+    "daily_quota",
 }
 CACHE_PREFIX = "cfg:"  # Redis 前缀，例如 cfg:system_prompt:v1
 CACHE_VER = "v1"
@@ -51,6 +52,7 @@ class ConfigSaveReq(BaseModel):
         "liuyao_system_prompt",
         "liuyao_quick_buttons",
         "bazi_intro",
+        "daily_quota",
     ]
     value_json: dict = Field(..., description="完整配置 JSON")
     comment: Optional[str] = Field(None, max_length=255)
@@ -58,6 +60,9 @@ class ConfigSaveReq(BaseModel):
     @validator("value_json")
     def validate_shape(cls, v, values):
         key = values.get("key")
+        if key == "daily_quota":
+            from app.services.daily_quota import validate_limits
+            return validate_limits(v)
         # 轻量 JSON 结构校验，可按需加严
         if key in ("system_prompt", "report_system_prompt", "liuyao_system_prompt", "bazi_intro"):
             if not isinstance(v.get("content"), str) or not v["content"].strip():
@@ -86,6 +91,7 @@ class ConfigRollbackReq(BaseModel):
         "liuyao_system_prompt",
         "liuyao_quick_buttons",
         "bazi_intro",
+        "daily_quota",
     ]
     version: int = Field(..., ge=1, description="目标历史版本号")
     comment: Optional[str] = Field(None, max_length=255)
@@ -230,6 +236,8 @@ async def admin_save_config(
     if key not in ALLOWED_KEYS:
         raise HTTPException(400, f"不支持的 key：{key}")
 
+    if key == "daily_quota" and not fetch_current(db, key):
+        raise HTTPException(409, "请先执行每日额度迁移。")
     # 版本号：在历史上 +1
     ver = next_version(db, key)
 

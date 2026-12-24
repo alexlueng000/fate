@@ -26,9 +26,10 @@ from .relationship_progress import RelationshipProgress
 from .user_event import UserEvent
 from .guest_analysis import GuestAnalysis
 from .guest_liuyao import GuestLiuyao
-from .consultation import ConsultationPass, ConsultationRequest
+from .consultation import ConsultationPass, ConsultationRequest, ReadingEntry
 from .personal_report_request import PersonalReportRequest
 from .chat_turn_request import ChatTurnRequest
+from .daily_usage import DailyUsage
 from .liuyao_opening_request import LiuyaoOpeningRequest
 from .bazi_opening_request import BaziOpeningRequest
 from .chart_analysis import ChartAnalysis

@@ -49,10 +49,12 @@ class QuotaService:
         quota = query.first()
 
         if not quota:
+            from app.services.daily_quota import policy
+            daily = quota_type in ("chat", "liuyao_chat") and policy(db, user_id)
             quota = UserQuota(
                 user_id=user_id,
                 quota_type=quota_type,
-                total_quota=QuotaService.default_free_quota(quota_type),
+                total_quota=0 if daily else QuotaService.default_free_quota(quota_type),
                 used_quota=0,
                 period="never",
                 source="free",

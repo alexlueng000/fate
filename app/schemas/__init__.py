@@ -211,6 +211,7 @@ class SimulatePaymentOut(BaseModel):
 
 
 class WeChatNativeCheckoutIn(BaseModel):
+    entry_id: str | None = Field(None, pattern=r"^[a-f0-9]{32}$")
     expected_price_cents: int | None = Field(default=None, gt=0)
     conversation_id: int | None = Field(default=None, gt=0)
     product_code: str
@@ -294,6 +295,7 @@ class VideoProgressOut(BaseModel):
 
 
 class WeChatJsapiAuthorizeIn(BaseModel):
+    entry_id: str | None = Field(None, pattern=r"^[a-f0-9]{32}$")
     expected_price_cents: int | None = Field(default=None, gt=0)
     conversation_id: int | None = Field(default=None, gt=0)
     product_code: str = Field(min_length=1, max_length=128)
@@ -307,6 +309,7 @@ class WeChatJsapiAuthorizeOut(BaseModel):
 
 
 class WeChatJsapiCheckoutIn(BaseModel):
+    entry_id: str | None = Field(None, pattern=r"^[a-f0-9]{32}$")
     expected_price_cents: int | None = Field(default=None, gt=0)
     conversation_id: int | None = Field(default=None, gt=0)
     code: str = Field(min_length=1, max_length=256)

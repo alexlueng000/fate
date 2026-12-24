@@ -5,10 +5,11 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
 
-from app.db import get_db
+from app.db import get_db_tx
 from app.deps import get_current_user
 from app.models import User
 from app.services.quota import QuotaService
+from app.services import daily_quota
 
 router = APIRouter(prefix="/quota", tags=["quota"])
 
@@ -33,6 +34,9 @@ class MyQuotasResponse(BaseModel):
     """当前用户全部配额。前端读取后按类型展示。"""
     chat: QuotaItem
     liuyao_chat: QuotaItem
+    daily: dict | None = None
+    legacy: dict | None = None
+    resets_at: str | None = None
 
 
 def _to_item(quota_type: str, quota) -> QuotaItem:
@@ -47,12 +51,15 @@ def _to_item(quota_type: str, quota) -> QuotaItem:
 
 @router.get("/me", response_model=QuotaResponse)
 def get_my_quota(
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db_tx),
     current_user: User = Depends(get_current_user),
 ) -> QuotaResponse:
     """
     获取当前用户的 chat 配额（保持兼容；新代码请使用 /quota/me/all）。
     """
+    rules = daily_quota.policy(db, current_user.id)
+    if rules:
+        return QuotaResponse(**daily_quota.snapshot(db, current_user.id, rules[0])["chat"])
     quota = QuotaService.get_or_create_quota(db, current_user.id, "chat")
 
     return QuotaResponse(
@@ -65,13 +72,16 @@ def get_my_quota(
 
 @router.get("/me/all", response_model=MyQuotasResponse)
 def get_my_quotas(
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db_tx),
     current_user: User = Depends(get_current_user),
 ) -> MyQuotasResponse:
     """
     返回当前用户的全部业务配额：八字（chat）+ 六爻（liuyao_chat）。
-    用于前端在 chat / panel / liuyao 页头展示剩余次数。
+    兼容旧客户端，并为启用每日策略的用户返回三类独立次数和原余额。
     """
+    rules = daily_quota.policy(db, current_user.id)
+    if rules:
+        return MyQuotasResponse(**daily_quota.snapshot(db, current_user.id, rules[0]))
     chat = QuotaService.get_or_create_quota(db, current_user.id, "chat")
     liuyao = QuotaService.get_or_create_quota(db, current_user.id, "liuyao_chat")
 

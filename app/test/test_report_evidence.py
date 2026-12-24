@@ -128,6 +128,7 @@ def test_legacy_shared_index_is_used_only_for_bazi(monkeypatch, tmp_path):
 
 
 def test_websocket_start_and_followup_use_current_prompts(monkeypatch):
+    monkeypatch.setattr("app.services.daily_quota.policy", lambda db: None)
     import asyncio
     import json
     from app.routers.chat import websocket_chat

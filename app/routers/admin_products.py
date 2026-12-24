@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.db import get_db
 from app.deps import get_admin_user
 from app.schemas import ProductDetailOut
+from app.services.reading_sales import require_on_sale
 from app.services.products import get_by_id, list_products
 
 
@@ -38,6 +39,7 @@ def update_product_price(
     if product is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="商品不存在")
 
+    require_on_sale(product.code)
     product.price_cents = payload.price_cents
     db.commit()
     db.refresh(product)

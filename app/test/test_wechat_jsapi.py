@@ -39,6 +39,18 @@ class JsapiTests(TestCase):
     def authorize(self, uri='https://fateinsight.site/membership'):
         return jsapi.authorize(user_id=7, product_code='PLAN', redirect_uri=uri)
 
+    def test_inline_payment_binds_original_question(self):
+        params = dict(user_id=7, conversation_id=9, expected_price=990, entry_id="a"*32)
+        for page in ("panel", "chat", "liuyao"):
+            uri = f"https://fateinsight.site/{page}?conv_id=9"
+            result = jsapi.authorize(**params, product_code="READING_24H_V1", redirect_uri=uri)
+            args = dict(**params, ticket=result["ticket"], state=result["state"])
+            self.assertEqual(jsapi.validate_ticket(**args), "READING_24H_V1")
+            with self.assertRaises(ValueError):
+                jsapi.validate_ticket(**{**args, "entry_id": "b"*32})
+            with self.assertRaises(ValueError):
+                jsapi.authorize(**params, product_code="READING_24H_V1", redirect_uri=uri+"0")
+
     def test_authorization_binds_user_product_and_state(self):
         result = self.authorize()
         query = parse_qs(urlsplit(result['url']).query)

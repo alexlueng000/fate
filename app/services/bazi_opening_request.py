@@ -21,7 +21,7 @@ from app.models.personal_report_request import PersonalReportRequest
 from app.services.chat_turn_request import LEASE_MINUTES, execute_prepared_turn, request_status, reserve_turn
 from app.services.conversation_actions import numeric_id
 from app.services.conversation_report import require_personal_report
-from app.services.quota import QuotaService
+from app.services import daily_quota
 
 
 def _digest(value):
@@ -138,7 +138,8 @@ def _bind_report_job(db, user_id, payload, profile_id, reservation):
     if not _profile_source(payload, profile_id):
         return reservation
     from app.services.personal_report_request import chart_hash
-    QuotaService.check_available(db, user_id, 'chat', commit=False)
+    if not reservation.get('daily'):
+        daily_quota.preflight(db, user_id, 'chat')
     profile = db.scalar(select(UserProfile).where(UserProfile.id == profile_id, UserProfile.user_id == user_id)
                         .with_for_update().execution_options(populate_existing=True))
     digest = chart_hash(payload['paipan'])
@@ -211,7 +212,8 @@ def _existing(db, user_id, mapping):
     # Release source/quota locks before reserving an existing conversation.
     # Existing reservations and completion use conversation -> quota -> request.
     db.commit()
-    prepared = reserve_turn(db, user_id, f'bazi_conv_{cid}', 'bazi', key, {'opening_source_hash': source_hash})
+    prepared = reserve_turn(db, user_id, f'bazi_conv_{cid}', 'bazi', key, {'opening_source_hash': source_hash},
+                            bucket='portrait' if _profile_source(payload, profile_id) else 'bazi_chat')
     if prepared['state'] == 'reserved':
         try:
             prepared['reservation'] = _bind_report_job(db, user_id, payload, profile_id, prepared['reservation'])
@@ -251,7 +253,7 @@ def reserve_opening(db, user_id, req=None, *, conversation_id=None):
                 req = ChatStartReq()
             else:
                 return _existing(db, user_id, mapping)
-        allowed, message, _ = QuotaService.check_available(db, user_id, 'chat', commit=False)
+        rules, error = daily_quota.preflight(db, user_id, 'chat')
         source_hash, payload, profile_id = _source(db, user_id, req, lock=True)
         mapping = db.get(BaziOpeningRequest, (user_id, source_hash))
         if mapping:
@@ -263,8 +265,6 @@ def reserve_opening(db, user_id, req=None, *, conversation_id=None):
         old = _legacy_report_status(db, user_id, payload, profile_id)
         if old and old['state'] == 'pending':
             db.commit(); return old
-        if not allowed:
-            raise HTTPException(429, message)
         conversation = Conversation(user_id=user_id, profile_id=profile_id, title='八字解读',
             bazi_chart_snapshot=payload['paipan'], task_context=payload['task_context'])
         db.add(conversation); db.flush()
@@ -276,6 +276,8 @@ def reserve_opening(db, user_id, req=None, *, conversation_id=None):
         db.add(BaziOpeningRequest(user_id=user_id, source_hash=source_hash, request_key=key,
             conversation_id=conversation.id, request_payload=payload))
         reservation = {'user_id': user_id, 'request_key': key, 'token': token, 'conversation_id': conversation.id}
+        daily_quota.reserve(db, reservation, 'portrait' if _profile_source(payload, profile_id) else 'bazi_chat',
+                            rules, error, now + timedelta(minutes=LEASE_MINUTES), now)
         reservation = _bind_report_job(db, user_id, payload, profile_id, reservation)
         cid = f'bazi_conv_{conversation.id}'
         db.commit()
@@ -294,6 +296,7 @@ def reserve_opening(db, user_id, req=None, *, conversation_id=None):
 def generate_opening(db, user_id, req, request, *, conversation_id=None):
     from app.chat.service import start_chat
     try:
+        db.info["use_legacy"] = getattr(request, "headers", {}).get("x-use-legacy") == "1"
         prepared = reserve_opening(db, user_id, req, conversation_id=conversation_id)
     except SQLAlchemyError as error:
         raise HTTPException(503, '首次解读保存服务暂不可用，请稍后重试。') from error

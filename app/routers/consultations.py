@@ -12,7 +12,7 @@ from app.deps import get_current_user, get_admin_user
 from app.models import User
 from app.models.chat import Message
 from app.models.consultation import ConsultationPass, ConsultationRequest
-from app.services import consultation_passes as passes, reading_reports, reading_trials, reading_entry
+from app.services import consultation_passes as passes, reading_reports, reading_trials, reading_entry, reading_history
 
 router = APIRouter(prefix="/consultations", tags=["consultations"])
 
@@ -60,6 +60,12 @@ def catalog(db: Session = Depends(get_db), user: User = Depends(get_current_user
     return [item for item in offer(db)["offers"] if item["channels"]]
 
 
+@router.get("/passes/my")
+def owned_passes(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    enabled()
+    return reading_history.summaries(db, user.id, usable_only=True)
+
+
 @router.get("/{conversation_id}")
 def status(conversation_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     enabled()
@@ -67,12 +73,21 @@ def status(conversation_id: int, db: Session = Depends(get_db), user: User = Dep
         conversation = passes.owned_conversation(db, user.id, conversation_id)
     except passes.ReadingError as exc:
         raise HTTPException(exc.status, str(exc)) from exc
-    readings = db.scalars(select(ConsultationPass).where(ConsultationPass.user_id == user.id,
-        (ConsultationPass.conversation_id == conversation_id) | ConsultationPass.conversation_id.is_(None),
-        ConsultationPass.status != "PENDING").order_by(ConsultationPass.id.desc())).all()
-    trial = reading_trials.allowed(user)
-    return {"conversation_id": conversation_id, "question": conversation.title,
-            "passes": [serialize(r, trial=trial) for r in readings if trial or r.status != "PREVIEW"]}
+    items = reading_history.summaries(db, user.id, [conversation_id], trial=reading_trials.allowed(user), unbound=True)
+    active = next((item for item in items if item["available"] and item["conversation_id"] == conversation_id), None)
+    reports = []
+    if conversation.liuyao_hexagram_id:
+        from app.models.liuyao import LiuyaoHexagram
+        hx = db.get(LiuyaoHexagram, conversation.liuyao_hexagram_id) if reading_history.present(db, LiuyaoHexagram) else None
+        source = f"{hx.main_gua} → {hx.change_gua or hx.main_gua} · {hx.question}" if hx and hx.user_id == user.id else None
+    else:
+        from app.routers.conversations import _four_pillars_summary
+        source = _four_pillars_summary(conversation.bazi_chart_snapshot)
+        if reading_history.present(db, reading_reports.ReadingReport):
+            reports = reading_reports.archive(db, user.id, conversation_id, trial=reading_trials.allowed(user))
+    return {"conversation_id": conversation_id, "question": active["question"] if active else conversation.title,
+            "source": source, "passes": items, "reports": reports,
+            "pending": reading_entry.pending_entries(db, user.id, conversation_id)}
 
 
 def serialize_request(db, item):
@@ -155,12 +170,26 @@ def build_messages(db, conversation, message, pass_id, quality=None):
     from app.models import Order, Product
     from app.liuyao.prompts import build_system_prompt
     from app.models.liuyao import LiuyaoHexagram
-    rows = db.scalars(select(Message).where(Message.conversation_id == conversation.id).order_by(Message.id)).all()
-    history = [{"role": m.role, "content": m.content} for m in rows if m.role in ("user", "assistant")]
+    history = []
+    if reading_history.present(db, ConsultationRequest):
+        turns = db.scalars(select(ConsultationRequest).where(
+            ConsultationRequest.conversation_id == conversation.id, ConsultationRequest.user_id == conversation.user_id,
+            ConsultationRequest.pass_id == pass_id, ConsultationRequest.status == "SUCCEEDED")
+            .order_by(ConsultationRequest.id)).all()
+        for turn in turns:
+            history.extend([{"role": "user", "content": turn.user_message}, {"role": "assistant", "content": turn.reply}])
+    entry = None
+    if reading_history.present(db, reading_entry.ReadingEntry):
+        entry = db.scalar(select(reading_entry.ReadingEntry).join(ConsultationPass,
+            ConsultationPass.order_id == reading_entry.ReadingEntry.order_id).where(
+            ConsultationPass.id == pass_id, reading_entry.ReadingEntry.user_id == conversation.user_id,
+            reading_entry.ReadingEntry.conversation_id == conversation.id))
     kind = "liuyao" if conversation.liuyao_hexagram_id else "bazi"
-    selected = db.execute(select(Product.code, ConsultationPass.replies_used).select_from(ConsultationPass)
+    selected = db.execute(select(Product.code, ConsultationPass.replies_used, ConsultationPass.status).select_from(ConsultationPass)
         .join(Order, Order.id == ConsultationPass.order_id).join(Product, Product.id == Order.product_id)
         .where(ConsultationPass.id == pass_id, Product.code.in_(QUESTIONS))).first()
+    db.info["paid_caller"] = selected.code if selected else "consultation"
+    db.info["preview_call"] = bool(selected and selected.status == "PREVIEW")
     config = reading_prompts.current(db, selected.code)[1] if selected else {}
     if selected and not config.get("content"):
         raise passes.ReadingError("解读服务暂不可用，本次未扣次数。", 503)
@@ -175,7 +204,8 @@ def build_messages(db, conversation, message, pass_id, quality=None):
             hint = reading_evidence.query_hint(facts)
         except (ValueError, KeyError, TypeError):
             pass
-    passages = reading_evidence.passages(f"{config.get('keywords', '')} {hint} {message}", kind, 3)
+    topic = history[0]["content"] if history else message
+    passages = reading_evidence.passages(f"{config.get('keywords', '')} {hint} {topic[:500]} {message}", kind, 3)
     if modern:
         if quality is not None:
             quality.update(code=selected.code, followup=bool(selected.replies_used), sources=len(passages))
@@ -192,7 +222,9 @@ def build_messages(db, conversation, message, pass_id, quality=None):
         if not paipan.get("four_pillars"):
             raise passes.ReadingError("原命盘信息不完整，请开始新的问题", 409)
         system = utils.build_full_system_prompt(utils.load_system_prompt_from_db(), passages, paipan=paipan)
-    context = consultation_context(db, conversation.task_context, history)
+    context = consultation_context(db, None if entry else conversation.task_context, history)
+    if entry and entry.background:
+        context.append({"role": "user", "content": "本题已核对的背景资料：" + entry.background})
     if modern:
         instructions = config["followup"] if selected.replies_used else config["content"]
         context.append({"role": "system", "content": config["guidance"] + "\n" + instructions})
@@ -221,6 +253,7 @@ def send(conversation_id: int, body: MessageIn, request: Request, db: Session = 
         quality = {}
         messages = build_messages(db, passes.owned_conversation(db, user.id, conversation_id),
                                   body.message.strip(), body.pass_id, quality)
+        caller = ("preview_" if db.info.pop("preview_call", False) else "paid_") + db.info.pop("paid_caller", "consultation")
         db.commit()
     except passes.ReadingError as exc:
         db.rollback()
@@ -233,7 +266,7 @@ def send(conversation_id: int, body: MessageIn, request: Request, db: Session = 
         completed = False
         normalizer = IncrementalNormalizer(normalize_interval=50)
         try:
-            set_caller("consultation_pass")
+            set_caller(caller)
             for delta in call_deepseek_stream(messages, require_complete=True, log_prompt=False):
                 if delta:
                     clean = normalizer.append(delta)

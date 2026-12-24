@@ -130,7 +130,13 @@ class ProfileService:
         # 更新字段
         update_data = data.model_dump(exclude_unset=True)
         for field, value in update_data.items():
-            if value is not None:
+            previous = getattr(profile, field)
+            if field in ("birth_longitude", "birth_latitude") and previous is not None:
+                # The database stores six decimal places, the request uses float.
+                previous = float(previous)
+                if value is not None:
+                    value = round(value, 6)
+            if value is not None and previous != value:
                 setattr(profile, field, value)
                 # 关键字段变更需要重算
                 if field in ["gender", "calendar_type", "birth_date", "birth_time",

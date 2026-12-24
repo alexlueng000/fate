@@ -42,18 +42,21 @@ def _ticket_key() -> bytes:
     return hmac.new(settings.jwt_secret.encode(), b"website-wechat-pay-oauth", hashlib.sha256).digest()
 
 
-def authorize(*, user_id: int, product_code: str, redirect_uri: str, conversation_id: int | None = None, expected_price: int | None = None) -> dict:
+def authorize(*, user_id: int, product_code: str, redirect_uri: str, conversation_id: int | None = None, expected_price: int | None = None, entry_id: str | None = None) -> dict:
     appid = require_config()
     parsed = urlsplit(redirect_uri)
     paths = (f"/reading/{conversation_id}",) if conversation_id else ("/pricing", "/membership")
+    if entry_id and conversation_id:
+        paths += ("/panel", "/chat", "/liuyao")
     allowed = {origin.strip().rstrip("/") for origin in settings.wechat_jsapi_origins.split(",")}
     if (parsed.scheme != "https" or parsed.username or parsed.password
             or f"{parsed.scheme}://{parsed.netloc}" not in allowed
-            or parsed.path not in paths or parsed.query or parsed.fragment):
+            or parsed.path not in paths or parsed.fragment
+            or parsed.query != (f"conv_id={conversation_id}" if parsed.path in ("/panel", "/chat", "/liuyao") else "")):
         raise ValueError("支付授权回跳地址不合法。")
     nonce = secrets.token_hex(16)
     ticket = jwt.encode({
-        "sub": str(user_id), "product_code": product_code, "nonce": nonce, "conversation_id": conversation_id, "price": expected_price,
+        "sub": str(user_id), "product_code": product_code, "nonce": nonce, "conversation_id": conversation_id, "price": expected_price, "entry_id": entry_id,
         "exp": int(time.time()) + 600, "aud": "wechat-jsapi",
     }, _ticket_key(), algorithm="HS256")
     query = urlencode({"appid": appid, "redirect_uri": redirect_uri,
@@ -62,13 +65,13 @@ def authorize(*, user_id: int, product_code: str, redirect_uri: str, conversatio
             "state": nonce, "ticket": ticket}
 
 
-def validate_ticket(*, user_id: int, ticket: str, state: str, conversation_id: int | None = None, expected_price: int | None = None) -> str:
+def validate_ticket(*, user_id: int, ticket: str, state: str, conversation_id: int | None = None, expected_price: int | None = None, entry_id: str | None = None) -> str:
     try:
         payload = jwt.decode(ticket, _ticket_key(), algorithms=["HS256"], audience="wechat-jsapi")
         if (payload.get("sub") != str(user_id) or not state
                 or not secrets.compare_digest(payload.get("nonce", ""), state)
                 or payload.get("conversation_id") != conversation_id
-                or payload.get("price") != expected_price or not payload.get("product_code")):
+                or payload.get("entry_id") != entry_id or payload.get("price") != expected_price or not payload.get("product_code")):
             raise ValueError("invalid binding")
         return payload["product_code"]
     except (JWTError, ValueError, TypeError) as exc:

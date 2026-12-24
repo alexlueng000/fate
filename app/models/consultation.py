@@ -33,6 +33,7 @@ class ConsultationRequest(Base):
     user_message: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(String(16), default="PENDING", nullable=False)
     reply: Mapped[Optional[str]] = mapped_column(Text)
+    user_message_id: Mapped[Optional[int]] = mapped_column(Integer)
     baseline_message_id: Mapped[Optional[int]] = mapped_column(Integer)
     message_id: Mapped[Optional[int]] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
@@ -45,5 +46,22 @@ class ReadingReport(Base):
     conversation_id: Mapped[int] = mapped_column(Integer, index=True)
     chart: Mapped[dict] = mapped_column(JSON)
     token: Mapped[Optional[str]] = mapped_column(String(32))
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     started_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     body: Mapped[Optional[str]] = mapped_column(Text().with_variant(MEDIUMTEXT(), "mysql"))
+
+
+class ReadingEntry(Base):
+    """One review snapshot. Checkout can attach it to exactly one order."""
+    __tablename__ = "reading_entries"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True)
+    conversation_id: Mapped[int] = mapped_column(Integer, index=True)
+    code: Mapped[str] = mapped_column(String(64))
+    price_cents: Mapped[int] = mapped_column(Integer)
+    question: Mapped[str] = mapped_column(Text)
+    background: Mapped[str] = mapped_column(Text)
+    focus: Mapped[str] = mapped_column(Text)
+    partner_id: Mapped[Optional[int]] = mapped_column(Integer)
+    order_id: Mapped[Optional[int]] = mapped_column(Integer, unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)

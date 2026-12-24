@@ -54,6 +54,10 @@ def revoke(db, order_id):
 
 def erase_conversation(db, conversation_id):
     """Remove private replay bodies along with the user's deleted conversation."""
+    from app.models.consultation import ReadingEntry
+    if inspect(db.connection()).has_table(ReadingEntry.__tablename__):
+        db.execute(delete(ReadingEntry).where(ReadingEntry.conversation_id == conversation_id,
+            (ReadingEntry.order_id.is_(None)) | (ReadingEntry.question != "")))
     if not inspect(db.connection()).has_table(ConsultationRequest.__tablename__):
         return
     db.execute(delete(ConsultationRequest).where(ConsultationRequest.conversation_id == conversation_id))
@@ -90,6 +94,13 @@ def bind(db, user_id, pass_id, conversation_id, now=None):
         raise ReadingError("这份权益已用于另一个问题")
     if not available(reading, now or datetime.utcnow()):
         raise ReadingError("权益已到期或不可用", 402)
+    if reading.conversation_id is None:
+        others = db.scalars(select(ConsultationPass).where(ConsultationPass.user_id == user_id,
+            ConsultationPass.conversation_id == conversation_id, ConsultationPass.status.in_(("ACTIVE", "PENDING")))
+            .with_for_update()).all()
+        if any((available(item, now or datetime.utcnow()) and item.replies_used < item.reply_limit)
+               for item in others):
+            raise ReadingError("当前问题已有可用权益，请先使用。")
     reading.conversation_id = conversation_id
     return reading
 
@@ -112,6 +123,12 @@ def reserve(db, user_id, conversation_id, pass_id, request_key, message, now=Non
             return previous
         if previous.status == "PENDING" and previous.created_at > now - timedelta(minutes=15):
             raise ReadingError("这条解读仍在生成，请稍候")
+    from app.models.chat_turn_request import ChatTurnRequest
+    if (db.get_bind().dialect.name == "mysql" or inspect(db.connection()).has_table(ChatTurnRequest.__tablename__)) and db.scalar(
+        select(ChatTurnRequest.request_key).where(ChatTurnRequest.active_conversation_id == conversation_id,
+            ChatTurnRequest.state == "pending", ChatTurnRequest.lease_until > now).with_for_update()
+    ):
+        raise ReadingError("当前对话有回复正在生成，请稍后继续。")
     if not available(reading, now, trial=trial) or reading.replies_used >= reading.reply_limit:
         raise ReadingError("本次权益已到期或回复额度已用完；历史内容仍可查看", 402)
     pending = db.scalars(select(ConsultationRequest).where(ConsultationRequest.conversation_id == conversation_id, ConsultationRequest.status == "PENDING")
@@ -156,7 +173,10 @@ def finish(db, request_id, reply=None, now=None):
     reading.replies_used += 1
     conversation.updated_at = now
     assistant = Message(conversation_id=reservation.conversation_id, user_id=reservation.user_id, role='assistant', content=reply)
-    db.add_all([Message(conversation_id=reservation.conversation_id, user_id=reservation.user_id, role='user', content=reservation.user_message), assistant])
+    question = Message(conversation_id=reservation.conversation_id, user_id=reservation.user_id,
+                       role="user", content=reservation.user_message)
+    db.add_all([question, assistant])
     db.flush()
+    reservation.user_message_id = question.id
     reservation.message_id = assistant.id
     return True

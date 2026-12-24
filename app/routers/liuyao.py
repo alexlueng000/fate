@@ -28,6 +28,8 @@ from app.schemas.liuyao_chat import (
     LiuyaoChatStartReq,
 )
 from app.services.quota import QuotaService
+from app.services import daily_quota
+from uuid import uuid4
 from app.core.logging import get_logger
 import json
 
@@ -258,6 +260,12 @@ def interpret_hexagram(
     """
     AI解卦 - 流式输出
     """
+    if daily_quota.policy(db, current_user.id):
+        from app.services.liuyao_opening_request import generate_opening
+        result = generate_opening(db, current_user.id, hexagram_id, None, request)
+        if isinstance(result, tuple):
+            return LiuyaoChatReply(conversation_id=result[0], reply=result[1])
+        return result
     from fastapi.responses import StreamingResponse
     from app.chat.deepseek_client import call_deepseek_stream, set_caller
     from app.chat.sse import sse_pack
@@ -474,6 +482,8 @@ def liuyao_chat_send(
 ):
     """续聊：先检查 liuyao_chat 配额，AI 成功生成并保存后再扣减。"""
     _load_chat_hexagram(db, hexagram_id, req.conversation_id, current_user)
+    if not req.request_key and daily_quota.policy(db, current_user.id):
+        req.request_key = uuid4().hex
     if req.request_key:
         from app.services.chat_turn_request import run_turn
         result = run_turn(db, current_user.id, req.conversation_id, 'liuyao', req.request_key,
@@ -517,6 +527,8 @@ def liuyao_chat_quick(
     快捷分析：人物画像 / 应期。AI 成功生成并保存后扣减 1 次 liuyao_chat 配额。
     """
     _load_chat_hexagram(db, hexagram_id, req.conversation_id, current_user)
+    if not req.request_key and daily_quota.policy(db, current_user.id):
+        req.request_key = uuid4().hex
     if req.request_key:
         from app.services.chat_turn_request import run_turn
         result = run_turn(db, current_user.id, req.conversation_id, 'liuyao', req.request_key,
