@@ -51,17 +51,6 @@ def get_by_id(db: Session, user_id: int) -> Optional[User]:
     return db.get(User, user_id)
 
 
-def get_by_openid(db: Session, openid: Optional[str]) -> Optional[User]:
-    """
-    按微信小程序 openid 获取用户。
-    - 兼容 openid 为空：直接返回 None
-    """
-    if not openid:
-        return None
-    stmt = select(User).where(User.openid == openid)
-    return db.execute(stmt).scalars().first()
-
-
 def get_by_email(db: Session, email: Optional[str]) -> Optional[User]:
     """
     按邮箱获取用户（已做 normalize）。
@@ -85,8 +74,6 @@ def get_by_phone(db: Session, phone: Optional[str]) -> Optional[User]:
     stmt = select(User).where(User.phone == phone)
     return db.execute(stmt).scalars().first()
 
-
-# ========== 幂等创建 / 更新（小程序 openid 场景） ==========
 
 def get_or_create_by_phone(
     db: Session,
@@ -146,66 +133,6 @@ def get_or_create_by_phone(
             return existing
         # 仍然找不到则抛出给上层处理
         raise
-
-def get_or_create_by_openid(
-    db: Session,
-    openid: str,
-    *,
-    nickname: Optional[str] = None,
-    avatar_url: Optional[str] = None,
-    is_admin: Optional[bool] = None,
-    source: Optional[str] = "miniapp",
-) -> User:
-    """
-    幂等获取或创建（微信小程序）：
-    - 若存在：仅更新传入且发生变化的字段（nickname / avatar_url / is_admin / source）。
-    - 若不存在：创建并返回。
-    - 不在此函数 commit；调用方负责提交或使用事务上下文。
-    """
-    if not openid:
-        raise ValueError("openid 不能为空")
-
-    user = get_by_openid(db, openid)
-    if user:
-        changed = False
-        if nickname is not None and nickname != user.nickname:
-            user.nickname = nickname
-            changed = True
-        if avatar_url is not None and avatar_url != user.avatar_url:
-            user.avatar_url = avatar_url
-            changed = True
-        if is_admin is not None and is_admin != user.is_admin:
-            user.is_admin = is_admin
-            changed = True
-        if source is not None and source != user.source:
-            user.source = source
-            changed = True
-        if changed:
-            db.flush()  # 让更改在当前事务可见
-        return user
-
-    # 不存在则创建；处理并发下唯一约束竞争
-    user = User(
-        openid=openid,
-        nickname=nickname,
-        username=slugify_username(nickname),
-        avatar_url=avatar_url or get_random_avatar(),
-        is_admin=bool(is_admin) if is_admin is not None else False,
-        source=source,
-    )
-    db.add(user)
-    try:
-        db.flush()  # 分配 ID，暴露唯一约束
-        return user
-    except IntegrityError:
-        db.rollback()  # 回滚本次插入
-        # 并发情况下可能已被其他事务创建，回读一次
-        existing = get_by_openid(db, openid)
-        if existing:
-            return existing
-        # 仍然找不到则抛出给上层处理
-        raise
-
 
 # ========== Web 邮箱/密码场景（最小可用） ==========
 

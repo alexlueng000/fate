@@ -19,7 +19,6 @@ from .video import VideoCourse, VideoLesson, VideoWatchProgress
 from .entitlement import Entitlement
 from .webhook_log import WebhookLog
 from .api_call_log import ApiCallLog
-from .emotion import EmotionRecord, ExceptionMoment, ValueAction
 from .liuyao import LiuyaoHexagram
 from .career_progress import CareerProgress
 from .relationship_progress import RelationshipProgress
@@ -61,9 +60,6 @@ __all__ = [
     "Entitlement",
     "WebhookLog",
     "ApiCallLog",
-    "EmotionRecord",
-    "ExceptionMoment",
-    "ValueAction",
     "LiuyaoHexagram",
     "CareerProgress",
     "RelationshipProgress",

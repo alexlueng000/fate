@@ -8,7 +8,7 @@
 
 ## 微信后台配置
 
-1. 准备具有网页授权能力的公众号（通常为认证服务号）。在微信支付商户平台开通 JSAPI 产品权限，将该公众号 AppID 与实际收款商户号绑定并完成授权确认。不要填写历史小程序 AppID，也不要使用网站扫码登录的开放平台 AppID。
+1. 准备具有网页授权能力的公众号（通常为认证服务号）。在微信支付商户平台开通 JSAPI 产品权限，将该公众号 AppID 与实际收款商户号绑定并完成授权确认。不要使用网站扫码登录的开放平台 AppID。
 2. 在公众号后台配置“网页授权域名”：`fateinsight.site`；如果使用第二个域名，也配置 `yizhanmaster.site`。域名不含协议与路径，按后台提示将微信提供的校验文件部署到网站根目录；文件必须使用微信实际下载的内容。
 3. 在商户平台“产品中心 → 开发配置”配置 JSAPI 支付授权目录。当前支付页面 `/pricing`、`/membership` 对应根目录 `https://fateinsight.site/`；若使用第二个域名，增加 `https://yizhanmaster.site/`。必须与用户实际打开的协议、域名一致，末尾保留 `/`。若部署启用了 trailingSlash 或路径前缀，请按实际支付页面目录调整，不能照搬。
 4. 支付通知地址仍为 `https://api.fateinsight.site/api/webhooks/wechatpay`。它是服务器支付通知地址，不是网页授权域名或支付授权目录。
@@ -40,7 +40,7 @@ WECHAT_PLATFORM_PUBLIC_KEY_PATH=/实际安全路径/wechatpay_public_key.pem
 # JWT_SECRET 使用现有的强随机密钥（至少32字符），勿使用默认值
 ```
 
-`WECHAT_PAY_APPID` 仍用于 Native 支付；新增 `WECHAT_JSAPI_APPID` 专用于公众号支付，二者可以相同，也可以是绑定到同一商户号的不同 AppID。`WX_APPID/WX_SECRET` 是历史小程序配置，本流程不使用。
+`WECHAT_PAY_APPID` 仍用于 Native 支付；新增 `WECHAT_JSAPI_APPID` 专用于公众号支付，二者可以相同，也可以是绑定到同一商户号的不同 AppID。
 
 无需为本流程配置 `wx.config` 或 `jsapi_ticket`：当前直接调用微信浏览器内置支付 Bridge。公众号网页授权域名与 JS 接口安全域名是不同配置。
 
@@ -59,5 +59,5 @@ WECHAT_PLATFORM_PUBLIC_KEY_PATH=/实际安全路径/wechatpay_public_key.pem
 - `redirect_uri` 域名错误：检查公众号“网页授权域名”和校验文件，与当前网站域名一致。
 - 支付目录未授权：检查商户“支付授权目录”，不是 API 域名。
 - AppID 与商户号不匹配：完成公众号 AppID 与收款商户号的授权绑定。
-- openid 与 AppID 不匹配：本流程由同一公众号授权取 openid；勿替换为小程序 openid。
+- openid 与 AppID 不匹配：本流程由同一公众号授权取 openid。
 - 授权失败或已过期：重新选择套餐；一次性 code 不会自动重试。

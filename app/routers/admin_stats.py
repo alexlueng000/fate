@@ -238,9 +238,7 @@ async def get_users_source(
     for r in results:
         source = r.source or "unknown"
         # 标准化来源名称
-        if source == "miniapp":
-            source_label = "小程序"
-        elif source == "web":
+        if source == "web":
             source_label = "网页"
         else:
             source_label = source

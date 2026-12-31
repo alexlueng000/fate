@@ -11,12 +11,11 @@ import app.models as models  # 确保模型注册到 Base（修正原先的导�
 # 初始化日志系统
 logger = setup_logging(log_level="INFO")
 
-# 说明：为避免 /auth/login 路由冲突，这里不再引入旧的 auth.router
 from app.routers import (
     chat, bazi, users, chat_basic, admin, config_public, kb,
     invitation_codes, sensitive_words, feedback, admin_stats, user_stats,
     message_rating, quota, products, orders, payments, webhooks, profile, admin_products,
-    emotion, liuyao, conversations, career_progress, relationship_progress, events,
+    liuyao, conversations, career_progress, relationship_progress, events,
     membership, videos, guest_analysis, guest_liuyao,
     admin_refunds,
 )
@@ -53,7 +52,7 @@ def create_app() -> FastAPI:
     app.include_router(bazi.router, prefix="/api", tags=["bazi"])
 
     # 新增/本阶段完成的业务
-    app.include_router(users.router, prefix="/api", tags=["auth"])  # /api/auth/login, /api/auth/me
+    app.include_router(users.router, prefix="/api", tags=["auth"])
     app.include_router(profile.router, tags=["profile"])  # /api/profile/*
     app.include_router(chat_basic.router, prefix="/api", tags=["chat_basic"])
     app.include_router(admin.router, prefix="/api", tags=["admin"])
@@ -76,9 +75,6 @@ def create_app() -> FastAPI:
     app.include_router(videos.router, prefix="/api", tags=["videos"])
     app.include_router(admin_refunds.router, prefix="/api", tags=["admin-refunds"])
     app.include_router(admin_products.router, prefix="/api", tags=["admin-products"])
-
-    # 心镜灯功能
-    app.include_router(emotion.router, prefix="/api", tags=["emotion"])
 
     # 六爻玄机功能
     app.include_router(liuyao.router, prefix="/api", tags=["liuyao"])

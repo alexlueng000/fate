@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 class User(Base):
     """
     用户主表（统一账户）
-    - 既支持 Web（邮箱/密码/验证码）也支持小程序（微信 openid）登录的统一“人”。
+    - Web 用户账号。
     - openid 建议迁移到 user_identities 表，这里保留为可空字段以兼容历史逻辑。
     --- 
     """
@@ -52,12 +52,12 @@ class User(Base):
         comment="主键ID（自增）"
     )
 
-    # === 历史字段：小程序 openid（建议迁移到 user_identities 表） ===
+    # === Legacy identity field ===
     openid: Mapped[Optional[str]] = mapped_column(
         String(64),
         nullable=True,     # 兼容未来仅使用 user_identities 的情况
         index=True,
-        comment="【兼容保留】微信小程序openId；建议迁移到 user_identities，保留以兼容老数据"
+        comment="【兼容保留】历史账号标识"
     )
 
     # === Web 登录相关字段（可为空，表示该用户未设置邮箱/密码） ===
@@ -118,7 +118,7 @@ class User(Base):
     source: Mapped[Optional[str]] = mapped_column(
         String(16),
         nullable=True,
-        comment="注册来源：web / miniapp / import 等（可选）"
+        comment="注册来源：web / import 等（可选）"
     )
 
     locale: Mapped[Optional[str]] = mapped_column(
@@ -191,7 +191,7 @@ class User(Base):
     #     back_populates="user",
     #     cascade="all,delete-orphan",
     #     passive_deletes=True,
-    #     doc="第三方身份集合（如 wechat_miniapp / github / email_otp 等）"
+    #     doc="第三方身份集合（如 github / email_otp 等）"
     # )
 
     # === 便捷属性/方法（非字段） ===

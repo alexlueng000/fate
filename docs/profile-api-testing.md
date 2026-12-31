@@ -10,7 +10,7 @@
 
 ```bash
 # 登录获取 token
-curl -X POST http://localhost:8000/api/auth/login \
+curl -X POST http://localhost:8000/api/auth/web/login \
   -H "Content-Type: application/json" \
   -d '{
     "email": "test@example.com",

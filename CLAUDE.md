@@ -82,7 +82,7 @@ source venv311/bin/activate  # On Windows: venv311\Scripts\activate
 4. **Authentication** (`app/security.py`, `app/routers/users.py`)
    - JWT-based authentication (7-day expiration)
    - Password hashing with bcrypt
-   - Multiple login methods: email/password, phone verification, WeChat openid
+   - Multiple login methods: email/password, phone verification
 
 ### Key Business Flows
 
@@ -202,7 +202,6 @@ WECHAT_PLATFORM_PUBLIC_KEY_PEM=...
 From `note.md` (development roadmap):
 - Time picker accuracy issues
 - Long text truncation in outputs
-- Need mobile app (mini-program) version
 - WeChat Pay integration testing needed
 - Landing page and payment flow incomplete
 

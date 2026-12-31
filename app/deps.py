@@ -20,7 +20,7 @@ from jose import JWTError
 logger = get_logger("auth")
 
 
-# 让 Swagger “Authorize” 按钮可用；虽不必真的走 /auth/login 表单流，但可复用取 token 的机制
+# Bearer authentication for Swagger UI.
 bearer_scheme = HTTPBearer(auto_error=False)
 
 

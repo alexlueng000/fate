@@ -75,14 +75,9 @@ class Settings(BaseSettings):
     reading_admin_trials: bool = False
     reading_native_approved: bool = False
     reading_jsapi_approved: bool = False
-    # 开发态固定 openid，配合 js_code=dev 登录
-    dev_openid: str = "dev_openid"
 
-    # -----------------------------
-    # WeChat Mini Program Login
-    # -----------------------------
+    # Legacy Native payment fallback.
     wx_appid: Optional[str] = None
-    wx_secret: Optional[str] = None
 
     # -----------------------------
     # WeChat Pay v3
@@ -90,7 +85,7 @@ class Settings(BaseSettings):
     # 'prod'：严格验签/解密；'dev'：跳过验签便于联调
     wechat_pay_mode: str = "dev"
     wechat_pay_appid: Optional[str] = None
-    # Website JSAPI uses a public-account AppID, never the legacy Mini Program ID.
+    # Website JSAPI uses a public-account AppID.
     wechat_jsapi_enabled: bool = False
     wechat_jsapi_appid: Optional[str] = None
     wechat_jsapi_secret: Optional[str] = None

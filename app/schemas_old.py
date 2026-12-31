@@ -5,19 +5,6 @@ from enum import Enum
 from pydantic import BaseModel, Field
 from typing import Literal, List, Optional
 
-# Auth
-class LoginIn(BaseModel):
-    js_code: str
-    nickname: str | None = None
-
-class LoginOut(BaseModel):
-    openid: str
-    unionid: str | None = None
-    session_key: str | None = None
-    access_token: str
-
-
-
 # Chat
 class Msg(BaseModel):
     role: Literal["user","assistant","system"]
@@ -216,10 +203,3 @@ class WebhookLogOut(BaseModel):
 class Token(BaseModel):
     access_token: str
     token_type: str = "bearer"
-
-
-class LoginRequest(BaseModel):
-    # 开发态可直接传 openid；如果你做微信 js_code 交换，也可定义 js_code: str
-    openid: Optional[str] = None
-    js_code: Optional[str] = None
-    nickname: Optional[str] = None
