@@ -18,9 +18,12 @@ REPLIES = 6  # first answer plus five follow-ups
 
 
 def channels():
-    if not settings.consultation_enabled or settings.wechat_pay_mode != "prod":
+    from app.services import alipay
+    if not settings.consultation_enabled:
         return []
-    result = []
+    result = alipay.channels()
+    if settings.wechat_pay_mode != "prod":
+        return result
     if settings.reading_native_approved and (settings.wechat_pay_appid or settings.wx_appid) and all((
         settings.wechat_pay_mchid, settings.wechat_pay_notify_url, settings.wechat_pay_merchant_serial_no,
         settings.wechat_pay_private_key_path or settings.wechat_pay_private_key_pem,

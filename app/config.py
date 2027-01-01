@@ -75,6 +75,14 @@ class Settings(BaseSettings):
     reading_admin_trials: bool = False
     reading_native_approved: bool = False
     reading_jsapi_approved: bool = False
+    alipay_pc_approved: bool = False
+    alipay_h5_approved: bool = False
+    alipay_app_id: str = ""
+    alipay_seller_id: str = ""
+    alipay_notify_url: str = ""
+    alipay_site_origin: str = ""
+    alipay_private_key_path: str = ""
+    alipay_public_key_path: str = ""
 
     # Legacy Native payment fallback.
     wx_appid: Optional[str] = None

@@ -555,3 +555,65 @@ def test_quick_is_blocked_on_stale_catalog_and_all_checkout_routes(tiers, monkey
     assert client.post(ENTRY, json=dict(code=sales.QUICK, source=BIRTH, question="换工作", price_cents=390, channel="native")).status_code == 410
     with sessions() as db:
         assert not db.scalar(select(Order))
+
+
+@pytest.mark.parametrize("channel,method", [("alipay_pc", "alipay.trade.page.pay"), ("alipay_h5", "alipay.trade.wap.pay")])
+def test_alipay_checkout_and_notification(tiers, monkeypatch, tmp_path, channel, method):
+    import base64
+    import json
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import padding, rsa
+
+    client, sessions, _ = tiers
+    merchant = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    provider = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    private = tmp_path / "merchant.pem"
+    public = tmp_path / "alipay.pem"
+    private.write_bytes(merchant.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                               serialization.NoEncryption()))
+    public.write_bytes(provider.public_key().public_bytes(serialization.Encoding.PEM,
+                                                           serialization.PublicFormat.SubjectPublicKeyInfo))
+    for key, value in dict(alipay_app_id="123", alipay_seller_id="456",
+                           alipay_notify_url="https://example.com/api/webhooks/alipay",
+                           alipay_site_origin="https://example.com", alipay_private_key_path=str(private),
+                           alipay_public_key_path=str(public)).items():
+        monkeypatch.setattr(settings, key, value)
+    assert client.get("/consultations/offer").json()["channels"] == []
+    monkeypatch.setattr(settings, channel + "_approved", True)
+    assert client.get("/consultations/offer").json()["channels"] == [channel]
+    result = client.post(ENTRY, json=dict(code=sales.CODE, channel=channel, price_cents=990,
+                         source=dict(kind="history", id=1), question="近期转岗？"))
+    assert result.status_code == 200, result.text
+    body = dict(product_code=sales.CODE, expected_price_cents=990, conversation_id=1, entry_id=result.json()["entry_id"])
+    path = "/payments/alipay/" + channel
+    assert client.post(path, json={**body, "expected_price_cents": 1}).status_code == 409
+    assert client.post(path, json={**body, "conversation_id": 2}).status_code == 404
+    response = client.post(path, json=body)
+    assert response.status_code == 201, response.text
+    fields = response.json()["fields"]
+    assert fields["method"] == method
+    signature = base64.b64decode(fields.pop("sign"))
+    def encode(values):
+        return "&".join(k + "=" + values[k] for k in sorted(values)).encode()
+    merchant.public_key().verify(signature, encode(fields), padding.PKCS1v15(), hashes.SHA256())
+    biz = json.loads(fields["biz_content"])
+    assert biz["total_amount"] == "9.90"
+    assert client.post(path, json=body).json()["order_id"] == response.json()["order_id"]
+    notice = dict(app_id="123", seller_id="456", trade_status="TRADE_SUCCESS",
+                  total_amount="9.90", trade_no="20270101001", out_trade_no=biz["out_trade_no"])
+    def notify(**updates):
+        data = {**notice, **updates}
+        sign = provider.sign(encode(data), padding.PKCS1v15(), hashes.SHA256())
+        return client.post("/webhooks/alipay", data=dict(**data, sign_type="RSA2", sign=base64.b64encode(sign).decode()))
+    assert client.post("/webhooks/alipay", data=notice).status_code == 400
+    for key in ["seller_id", "app_id", "total_amount", "out_trade_no"]:
+        assert notify(**{key:"1"}).status_code == 400
+    assert notify(trade_status="WAIT_BUYER_PAY").text == "success"
+    with sessions() as db:
+        assert db.scalars(select(Order)).one().status == "CREATED"
+    monkeypatch.setattr(settings, channel + "_approved", False)
+    assert notify().text == notify().text == "success"
+    assert notify(trade_no="100").status_code == 400
+    with sessions() as db:
+        assert db.scalars(select(Order)).one().status == "PAID"
+        assert db.scalars(select(ConsultationPass)).one().status == "ACTIVE"

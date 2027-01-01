@@ -34,7 +34,7 @@ class Source(BaseModel):
 class Entry(BaseModel):
     code: str
     trial: bool = False
-    channel: Literal["native", "jsapi"] | None = None
+    channel: Literal["native", "jsapi", "alipay_pc", "alipay_h5"] | None = None
     price_cents: int = Field(gt=0)
     question: str = Field("", max_length=500)
     background: str = Field("", max_length=3400)

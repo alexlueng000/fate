@@ -150,6 +150,9 @@ async def wechatpay_callback(request: Request, db: Session = Depends(get_db_tx))
                 if paid_amount != order.amount_cents:
                     raise HTTPException(status_code=400, detail="Payment amount mismatch")
 
+                payment = pay_service.get_latest_payment_for_order(db, order.id)
+                if payment and payment.channel.startswith("ALIPAY_"):
+                    raise HTTPException(400, "Payment channel mismatch")
                 if order.status != "CREATED":
                     return {"code": "SUCCESS", "message": "already processed"}
 
@@ -177,6 +180,9 @@ async def wechatpay_callback(request: Request, db: Session = Depends(get_db_tx))
                 if not order:
                     raise HTTPException(status_code=404, detail="Order not found")
 
+                payment = pay_service.get_latest_payment_for_order(db, order.id)
+                if payment and payment.channel.startswith("ALIPAY_"):
+                    raise HTTPException(400, "Payment channel mismatch")
                 if order.status != "CREATED":
                     return {"code": "SUCCESS", "message": "already processed"}
                 pay_service.mark_success(db, order=order, transaction_id=str(transaction_id), raw=payload_text)
@@ -360,6 +366,22 @@ async def wechatpay_refund_callback(
 
 
 @router.post("/alipay", response_class=PlainTextResponse)
-async def alipay_callback():
-    # No approved Alipay integration or signature verification for this website.
-    raise HTTPException(404, "Not found")
+async def alipay_callback(request: Request, db: Session = Depends(get_db_tx)):
+    from urllib.parse import parse_qsl
+    from app.services import alipay
+
+    # Keep accepting signed notifications after closing new sales.
+    if not (settings.alipay_app_id and settings.alipay_seller_id and settings.alipay_public_key_path):
+        raise HTTPException(404, "Not found")
+    if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/x-www-form-urlencoded":
+        raise HTTPException(415, "Expected form data")
+    try:
+        pairs = parse_qsl((await request.body()).decode(), keep_blank_values=True,
+                          strict_parsing=True, errors="strict", max_num_fields=128)
+    except ValueError as exc:
+        raise HTTPException(400, "Invalid form data") from exc
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise HTTPException(400, "Duplicate fields")
+    alipay.settle(db, fields)
+    return "success"

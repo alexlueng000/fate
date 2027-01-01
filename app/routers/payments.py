@@ -168,3 +168,25 @@ def create_wechat_jsapi_checkout(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=502, detail="微信服务连接失败，请稍后重试。") from exc
+
+
+@router.post("/alipay/{channel}", status_code=201)
+def create_alipay_checkout(channel: str, body: WeChatNativeCheckoutIn,
+                           db: Session = Depends(get_db_tx), current_user: User = Depends(get_current_user)):
+    from app.models import Payment
+    from app.services import alipay
+
+    if channel not in alipay.METHODS or not body.conversation_id or not body.expected_price_cents or not body.entry_id:
+        raise HTTPException(422, "请先确认商品、价格和解读资料")
+    uid, cid = current_user.id, body.conversation_id
+    product = check_purchase(db, uid, channel, body.product_code, cid, body.expected_price_cents, lock=True)
+    pending = pending_checkout(db, uid, cid, product, channel.upper())
+    entry = reading_entry.checkout_entry(db, uid, cid, product.code, product.price_cents, body.entry_id, pending)
+    if pending:
+        order = pending.Order
+    else:
+        order = order_service._create_order(db, user=current_user, product=product, conversation_id=cid)
+        reading_entry.attach(db, entry, order)
+        db.add(Payment(order_id=order.id, channel=channel.upper(), status="PENDING"))
+        db.flush()
+    return {"order_id": order.id, "fields": alipay.checkout_fields(order, cid, channel)}
