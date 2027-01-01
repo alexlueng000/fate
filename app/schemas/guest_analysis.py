@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field, field_validator
 
 class GuestAnalysisStartRequest(BaseModel):
     guest_session_id: str = Field(..., min_length=8, max_length=64)
+    question: Optional[str] = Field(None, max_length=1000)
     display_name: Optional[str] = Field(None, max_length=64)
     gender: Literal["male", "female"]
     calendar_type: Literal["solar", "lunar"] = "solar"
