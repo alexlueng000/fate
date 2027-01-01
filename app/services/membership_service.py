@@ -208,9 +208,10 @@ def apply_paid_product(
     source: str = "purchase",
 ) -> tuple[Optional[UserMembership], dict[str, int]]:
     if product.kind == "report":
-        from app.models.consultation import ReadingReport
-        if not order or order.user_id != user_id or not db.get(ReadingReport, order.id):
+        from app.services.reading_reports import enqueue
+        if not order or order.user_id != user_id or order.status != "PAID":
             raise ValueError("缺少报告订单关联")
+        enqueue(db, order, product)
         return None, {}  # Access follows paid order status, without quota grants.
     if product.kind == "consultation":
         if not order:

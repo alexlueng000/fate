@@ -1,4 +1,4 @@
-"""Collect a source for a reading before checkout. No AI call or ordinary quota use."""
+"""Collect a source for a reading before checkout. Stage simulated payment can queue a report."""
 from datetime import date, datetime, time, timedelta
 from uuid import uuid4
 from typing import Literal
@@ -34,6 +34,7 @@ class Source(BaseModel):
 class Entry(BaseModel):
     code: str
     trial: bool = False
+    simulated_method: Literal["wechat", "alipay"] | None = None
     channel: Literal["native", "jsapi", "alipay_pc", "alipay_h5"] | None = None
     price_cents: int = Field(gt=0)
     question: str = Field("", max_length=500)
@@ -94,6 +95,8 @@ def resolve(db, user, source, title, question=""):
 
 def prepare(db, user, body):
     sales.require_on_sale(body.code)
+    if body.simulated_method and (not body.trial or body.code not in sales.REPORTS or body.channel):
+        raise HTTPException(422, "模拟支付仅限 Stage 管理员报告体验")
     if body.trial:
         reading_trials.ensure_allowed(user)
     elif body.channel not in sales.channels():
@@ -129,10 +132,15 @@ def prepare(db, user, body):
     if body.trial:
         oid = reading_trials.issue(db, user, body.code, row.id, commit=False)["order_id"]
         result["trial_order"] = oid
-        entry = for_order(db, user.id, oid) or entry
+        existing = for_order(db, user.id, oid)
+        if existing and body.simulated_method and (existing.partner_id != entry.partner_id or existing.focus != entry.focus):
+            raise HTTPException(409, "该命盘已有不同资料的体验报告，请在我的权益查看，或使用新命盘。")
+        entry = existing or entry
         entry.order_id = oid
     db.add(entry)
     db.flush()
+    if body.simulated_method:
+        reading_reports.enqueue(db, db.get(Order, oid), product)
     result["entry_id"] = entry.id
     return result
 

@@ -56,9 +56,31 @@ def find(db, uid, oid, lock=False, *, trial=False):
     return row
 
 
+# UUID generation leases are hex. This reserved token is a durable pending job,
+# committed (or rolled back) together with the payment or Stage trial.
+QUEUED = "queued"
+
+
+def enqueue(db, order, product):
+    from app.services.reading_entry import for_order
+    report = db.get(ReadingReport, order.id, with_for_update=True)
+    if not report or order.product_id != product.id:
+        raise ValueError("缺少报告订单关联")
+    if report.token or report.started_at or report.body:
+        return
+    if product.code == PAIR:
+        # Only a validated, consented checkout stores the second chart reference.
+        entry = for_order(db, order.user_id, order.id)
+        if not entry or not entry.partner_id:
+            return  # Legacy orders still require explicit partner consent.
+    report.token = QUEUED
+
+
 def state(report):
     if report.body:
         return "READY"
+    if report.token == QUEUED:
+        return "RUNNING"
     if report.token and report.started_at > datetime.utcnow() - timedelta(minutes=10):
         return "RUNNING"
     return "RETRY" if report.started_at else "NEW"
@@ -90,26 +112,34 @@ def start(db, uid, oid, request, tasks, *, trial=False):
     report, product = find(db, uid, oid, lock=True, trial=trial)
     if state(report) in ("READY", "RUNNING"):
         return {"status": state(report)}
+    args = claim(db, uid, report, product, request, trial)
+    tasks.add_task(generate, *args)
+    return {"status": "RUNNING"}
+
+
+def claim(db, uid, report, product, request, trial):
+    from app.services.reading_entry import for_order
+    oid = report.order_id
+    entry = for_order(db, uid, oid)
     code = product.code
     version, config = reading_prompts.current(db, code)
     if not config.get("content"):
         raise HTTPException(503, "报告模板暂不可用，请稍后重试，无需重新购买。")
     data = {"甲": report.chart}
     if product.code == PAIR:
-        if not request.consent or not request.partner_id or request.partner_id == report.conversation_id:
+        partner_id = request.partner_id if request else (entry.partner_id if entry else None)
+        if (request and not request.consent) or not partner_id or partner_id == report.conversation_id:
             raise HTTPException(422, "请确认已获授权并选择另一份八字记录")
         partner = db.scalar(select(Conversation).where(
-            Conversation.id == request.partner_id, Conversation.user_id == uid))
+            Conversation.id == partner_id, Conversation.user_id == uid))
         if not partner or not chart_for(partner):
             raise HTTPException(404, "另一份八字记录不可用")
         data["乙"] = chart_for(partner)
-    from app.services.reading_entry import for_order
-    entry = for_order(db, uid, oid)
-    focus = request.focus.strip() if "focus" in request.model_fields_set else (entry.focus if entry else "")
+    focus = request.focus.strip() if request and "focus" in request.model_fields_set else (entry.focus if entry else "")
     if entry:
         entry.focus = focus
         if product.code == PAIR:
-            entry.partner_id = request.partner_id
+            entry.partner_id = partner_id
     trial = trial and db.get(Order, oid).status == "PREVIEW"
     report.attempts += 1
     token = report.token = uuid4().hex
@@ -117,8 +147,7 @@ def start(db, uid, oid, request, tasks, *, trial=False):
     sections = product.features["sections"]
     engine = db.get_bind()
     db.commit()
-    tasks.add_task(generate, engine, uid, oid, token, code, version, config, data, sections, trial, focus)
-    return {"status": "RUNNING"}
+    return engine, uid, oid, token, code, version, config, data, sections, trial, focus
 
 
 def request_report(prompt, data):

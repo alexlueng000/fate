@@ -99,12 +99,17 @@ def create_app() -> FastAPI:
     def healthz():
         return {"status": "ok"}
 
+    from app.services.report_worker import ReportWorker
+
     @app.on_event("startup")
     async def startup():
+        app.state.report_worker = ReportWorker()
+        app.state.report_worker.start()
         logger.info("application_started", version="1.0.0")
 
     @app.on_event("shutdown")
     async def shutdown():
+        app.state.report_worker.stop.set()
         logger.info("application_stopped")
 
     return app

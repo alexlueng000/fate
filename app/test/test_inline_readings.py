@@ -109,16 +109,25 @@ def test_paid_context_survives_reload_and_excludes_other_chat(store, monkeypatch
 
 
 @pytest.mark.parametrize("code", sales.REPORTS)
-def test_report_from_original_chat(store, code):
-    client, _ = store
+def test_report_from_original_chat(store, code, monkeypatch):
+    from app.services import reading_reports, report_worker
+    client, sessions = store
     pair = {"partner": {"kind": "history", "id": 4}, "consent": True} if code == sales.PAIR else {}
     oid = paid(client, prepare(store, code, focus="需要关注的方向", **pair))
     data = client.get("/consultations/1").json()
     assert not data["passes"] and data["reports"][0]["order_id"] == oid
     detail = client.get(f"/consultations/reports/{oid}").json()
-    assert detail["status"] == "NEW" and detail["focus"] == "需要关注的方向"
-    if pair:
-        assert detail["partner_id"] == 4
+    assert detail["status"] == "RUNNING"
+    calls = []
+    def compose(code, config, data, sections, focus, heartbeat):
+        calls.append((set(data), focus))
+        heartbeat()
+        return "完整报告"
+    monkeypatch.setattr(reading_reports, "compose", compose)
+    assert report_worker.run_one(sessions)
+    assert not report_worker.run_one(sessions)
+    assert calls == [({"甲", "乙"} if pair else {"甲"}, "需要关注的方向")]
+    assert client.get(f"/consultations/reports/{oid}").json()["body"] == "完整报告"
 
 
 
@@ -156,4 +165,33 @@ def test_legacy_title_is_labeled_and_deletion_preserves_independent_report(store
         consultation_passes.erase_conversation(db, 1)
         db.delete(db.get(Conversation, 1))
     assert client.get("/consultations/passes/my").json() == []
-    assert client.get(f"/consultations/reports/{report_id}").json()["focus"] == "沟通"
+    assert client.get(f"/consultations/reports/{report_id}").json()["status"] == "RUNNING"
+    with sessions() as db:
+        assert reading_entry.for_order(db, 1, report_id).focus == "沟通"
+
+
+def test_report_queue_skips_refunded_order(store, monkeypatch):
+    from app.services import reading_reports, report_worker
+    client, sessions = store
+    oid = paid(client, prepare(store, sales.REPORTS[0]))
+    with sessions.begin() as db:
+        db.get(Order, oid).status = "REFUNDED"
+    monkeypatch.setattr(reading_reports, "generate", lambda *args: pytest.fail("refunded report dispatched"))
+    assert not report_worker.run_one(sessions)
+    assert client.get(f"/consultations/reports/{oid}").status_code == 404
+
+
+def test_auto_report_missing_template_allows_manual_retry(store, monkeypatch):
+    from app.services import reading_reports, report_worker
+    client, sessions = store
+    oid = paid(client, prepare(store, sales.REPORTS[0], focus="转岗"))
+    with monkeypatch.context() as patch:
+        patch.setattr(reading_reports.reading_prompts, "current", lambda *_: (1, {}))
+        assert report_worker.run_one(sessions)
+        assert not report_worker.run_one(sessions)
+    url = f"/consultations/reports/{oid}"
+    detail = client.get(url).json()
+    assert detail["status"] == "RETRY" and detail["focus"] == "转岗"
+    monkeypatch.setattr(reading_reports, "compose", lambda *args: "重试完成")
+    assert client.post(url, json={}).status_code == 200
+    assert client.get(url).json()["body"] == "重试完成"

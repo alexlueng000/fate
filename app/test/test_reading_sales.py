@@ -285,7 +285,13 @@ def test_tier_delivery(tiers, monkeypatch, code):
             sections = [s for s in sections if s != '12月'] if code == "REPORT_YEAR_2027" else sections[:-1]
         return "\n".join("### " + s + "\n" + "具体分析" * 25 for s in sections)
     monkeypatch.setattr(reading_reports, "call_deepseek", provider)
-    assert client.post(url, json=body).status_code == 200
+    if code == sales.PAIR:
+        assert client.post(url, json=body).status_code == 200
+    else:
+        from app.services.report_worker import run_one
+        assert client.post(url, json=body).json()["status"] == "RUNNING"
+        assert run_one(sessions)
+        assert not run_one(sessions)
     assert client.get(url).json()["status"] == "RETRY"
     assert client.post(url, json=body).status_code == 200
     assert client.get(url).json()["status"] == "READY"
@@ -558,7 +564,8 @@ def test_quick_is_blocked_on_stale_catalog_and_all_checkout_routes(tiers, monkey
 
 
 @pytest.mark.parametrize("channel,method", [("alipay_pc", "alipay.trade.page.pay"), ("alipay_h5", "alipay.trade.wap.pay")])
-def test_alipay_checkout_and_notification(tiers, monkeypatch, tmp_path, channel, method):
+@pytest.mark.parametrize("report", [False, True])
+def test_alipay_checkout_and_notification(tiers, monkeypatch, tmp_path, channel, method, report):
     import base64
     import json
     from cryptography.hazmat.primitives import hashes, serialization
@@ -581,10 +588,11 @@ def test_alipay_checkout_and_notification(tiers, monkeypatch, tmp_path, channel,
     assert client.get("/consultations/offer").json()["channels"] == []
     monkeypatch.setattr(settings, channel + "_approved", True)
     assert client.get("/consultations/offer").json()["channels"] == [channel]
-    result = client.post(ENTRY, json=dict(code=sales.CODE, channel=channel, price_cents=990,
-                         source=dict(kind="history", id=1), question="近期转岗？"))
+    code, price, amount = (sales.REPORTS[0], 1690, "16.90") if report else (sales.CODE, 990, "9.90")
+    result = client.post(ENTRY, json=dict(code=code, channel=channel, price_cents=price,
+                         source=dict(kind="history", id=1), question="" if report else "近期转岗？"))
     assert result.status_code == 200, result.text
-    body = dict(product_code=sales.CODE, expected_price_cents=990, conversation_id=1, entry_id=result.json()["entry_id"])
+    body = dict(product_code=code, expected_price_cents=price, conversation_id=1, entry_id=result.json()["entry_id"])
     path = "/payments/alipay/" + channel
     assert client.post(path, json={**body, "expected_price_cents": 1}).status_code == 409
     assert client.post(path, json={**body, "conversation_id": 2}).status_code == 404
@@ -597,10 +605,10 @@ def test_alipay_checkout_and_notification(tiers, monkeypatch, tmp_path, channel,
         return "&".join(k + "=" + values[k] for k in sorted(values)).encode()
     merchant.public_key().verify(signature, encode(fields), padding.PKCS1v15(), hashes.SHA256())
     biz = json.loads(fields["biz_content"])
-    assert biz["total_amount"] == "9.90"
+    assert biz["total_amount"] == amount
     assert client.post(path, json=body).json()["order_id"] == response.json()["order_id"]
     notice = dict(app_id="123", seller_id="456", trade_status="TRADE_SUCCESS",
-                  total_amount="9.90", trade_no="20270101001", out_trade_no=biz["out_trade_no"])
+                  total_amount=amount, trade_no="20270101001", out_trade_no=biz["out_trade_no"])
     def notify(**updates):
         data = {**notice, **updates}
         sign = provider.sign(encode(data), padding.PKCS1v15(), hashes.SHA256())
@@ -616,4 +624,40 @@ def test_alipay_checkout_and_notification(tiers, monkeypatch, tmp_path, channel,
     assert notify(trade_no="100").status_code == 400
     with sessions() as db:
         assert db.scalars(select(Order)).one().status == "PAID"
-        assert db.scalars(select(ConsultationPass)).one().status == "ACTIVE"
+        if report:
+            from app.models.consultation import ReadingReport
+            from app.services.reading_reports import QUEUED
+            assert db.scalars(select(ReadingReport)).one().token == QUEUED
+        else:
+            assert db.scalars(select(ConsultationPass)).one().status == "ACTIVE"
+
+def test_stage_simulated_payment_auto_generates_once(trials, monkeypatch):
+    from app.services import reading_reports, report_worker
+    client, sessions, user = trials
+    body = dict(code=sales.REPORTS[0], trial=True, simulated_method="alipay", price_cents=1690,
+                source=dict(kind="history", id=1), focus="转岗")
+    assert client.post(ENTRY, json={**body, "trial": False}).status_code == 422
+    user.is_admin = False
+    assert client.post(ENTRY, json=body).status_code == 404
+    user.is_admin = True
+    monkeypatch.setattr(settings, "app_env", "production")
+    assert client.post(ENTRY, json=body).status_code == 404
+    monkeypatch.setattr(settings, "app_env", "stage")
+    oid = client.post(ENTRY, json=body).json()["trial_order"]
+    url = f"/consultations/reports/{oid}"
+    assert client.get(url).json()["status"] == "RUNNING"
+    calls = []
+    def provider(messages, **kwargs):
+        calls.append(messages)
+        with sessions() as db:
+            sections = db.get(Order, oid).product.features["sections"]
+        return "\n".join("### " + s + "\n" + "具体分析" * 25 for s in sections)
+    monkeypatch.setattr(reading_reports, "call_deepseek", provider)
+    assert report_worker.run_one(sessions)
+    assert client.get(url).json()["status"] == "READY"
+    assert client.post(ENTRY, json=body).json()["trial_order"] == oid
+    assert not report_worker.run_one(sessions)
+    assert len(calls) == 1
+    with sessions() as db:
+        assert db.get(Order, oid).status == "PREVIEW"
+        assert not db.scalar(select(Payment))
